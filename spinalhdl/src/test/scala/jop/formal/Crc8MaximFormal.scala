@@ -22,7 +22,7 @@ class Crc8MaximFormal extends SpinalFormalFunSuite {
 
   test("clear resets CRC to zero") {
     formalConfig
-      .withBMC(3)
+      .withBMC(4)
       .doVerify(new Component {
         val dut = FormalDut(Crc8Maxim())
         assumeInitial(ClockDomain.current.isResetActive)

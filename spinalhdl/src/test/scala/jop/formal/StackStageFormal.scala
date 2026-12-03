@@ -80,7 +80,7 @@ class StackStageFormal extends SpinalFormalFunSuite {
 
   test("zero flag correctness") {
     formalConfig
-      .withBMC(3)
+      .withBMC(4)
       .doVerify(new Component {
         val dut = FormalDut(StackStage())
         assumeInitial(ClockDomain.current.isResetActive)
@@ -94,7 +94,7 @@ class StackStageFormal extends SpinalFormalFunSuite {
 
   test("negative flag correctness") {
     formalConfig
-      .withBMC(3)
+      .withBMC(4)
       .doVerify(new Component {
         val dut = FormalDut(StackStage())
         assumeInitial(ClockDomain.current.isResetActive)
@@ -108,7 +108,7 @@ class StackStageFormal extends SpinalFormalFunSuite {
 
   test("equal flag correctness") {
     formalConfig
-      .withBMC(3)
+      .withBMC(4)
       .doVerify(new Component {
         val dut = FormalDut(StackStage())
         assumeInitial(ClockDomain.current.isResetActive)
@@ -122,7 +122,7 @@ class StackStageFormal extends SpinalFormalFunSuite {
 
   test("SP decrement on selSmux=01") {
     formalConfig
-      .withBMC(3)
+      .withBMC(4)
       .doVerify(new Component {
         val dut = FormalDut(StackStage())
         assumeInitial(ClockDomain.current.isResetActive)
@@ -139,7 +139,7 @@ class StackStageFormal extends SpinalFormalFunSuite {
 
   test("SP increment on selSmux=10") {
     formalConfig
-      .withBMC(3)
+      .withBMC(4)
       .doVerify(new Component {
         val dut = FormalDut(StackStage())
         assumeInitial(ClockDomain.current.isResetActive)
@@ -156,7 +156,7 @@ class StackStageFormal extends SpinalFormalFunSuite {
 
   test("SP hold on selSmux=00") {
     formalConfig
-      .withBMC(3)
+      .withBMC(4)
       .doVerify(new Component {
         val dut = FormalDut(StackStage())
         assumeInitial(ClockDomain.current.isResetActive)

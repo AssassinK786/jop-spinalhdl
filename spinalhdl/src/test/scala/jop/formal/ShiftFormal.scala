@@ -16,7 +16,9 @@ import jop.core.Shift
  *   01 (SHL):  Shift left (zero fill)
  *   10 (SHR):  Arithmetic shift right (sign extend)
  *
- * BMC depth 2 is sufficient: 1 reset cycle + 1 check cycle.
+ * BMC DEPTH 4, NOT 2 -- status item 180: under pastValidAfterReset() an
+ * assertion is first checked at depth 4. At depth 2 none of these had been, and
+ * "full shift by 31" turned out wrong (its SHR expectation) the first time it was.
  */
 class ShiftFormal extends SpinalFormalFunSuite {
 
@@ -25,7 +27,7 @@ class ShiftFormal extends SpinalFormalFunSuite {
 
   test("USHR correctness") {
     formalConfig
-      .withBMC(2)
+      .withBMC(4)
       .doVerify(new Component {
         val dut = FormalDut(Shift(32))
         assumeInitial(ClockDomain.current.isResetActive)
@@ -42,7 +44,7 @@ class ShiftFormal extends SpinalFormalFunSuite {
 
   test("SHL correctness") {
     formalConfig
-      .withBMC(2)
+      .withBMC(4)
       .doVerify(new Component {
         val dut = FormalDut(Shift(32))
         assumeInitial(ClockDomain.current.isResetActive)
@@ -59,7 +61,7 @@ class ShiftFormal extends SpinalFormalFunSuite {
 
   test("SHR correctness") {
     formalConfig
-      .withBMC(2)
+      .withBMC(4)
       .doVerify(new Component {
         val dut = FormalDut(Shift(32))
         assumeInitial(ClockDomain.current.isResetActive)
@@ -79,7 +81,7 @@ class ShiftFormal extends SpinalFormalFunSuite {
 
   test("full shift by 31") {
     formalConfig
-      .withBMC(2)
+      .withBMC(4)
       .doVerify(new Component {
         val dut = FormalDut(Shift(32))
         assumeInitial(ClockDomain.current.isResetActive)
@@ -98,9 +100,13 @@ class ShiftFormal extends SpinalFormalFunSuite {
             assert(dut.io.dout === (dut.io.din |<< 31))
           }
           when(dut.io.shtyp === B"2'b10") {
-            // SHR by 31: sign bit fills all positions
-            val signed = dut.io.din.asSInt
-            val expected = (signed >> 31).asUInt
+            // SHR by 31: sign bit fills all positions. Spelled out, not as
+            // `(din.asSInt >> 31).asUInt`: an SInt shifted by a constant Int
+            // narrows to 1 bit, and asUInt then ZERO-extends it, expecting 1
+            // for a negative input. The property was wrong for that reason
+            // from the start and passed only because depth 2 checked nothing
+            // (item 180).
+            val expected = Mux(dut.io.din(31), U"32'hFFFFFFFF", U(0, 32 bits))
             assert(dut.io.dout === expected)
           }
         }
