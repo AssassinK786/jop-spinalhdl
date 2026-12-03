@@ -873,10 +873,13 @@ object JopConfig {
       plls = Seq(ep4cgx150Pll(80, sdram = true, vga = true)),
       coreConfig = JopCoreConfig(
         memConfig = JopMemoryConfig(hasBackendFill = true, hasCardTable = true,
-          cardTableBudgetBytes = 16 * 1024,
-          // From JopDbFpgaTopVerilog: the Ethernet driver moves whole frames,
-          // so the burst length was raised for it.
-          burstLen = 4, stackRegionWordsPerCore = 1024),
+          // NO burstLen OR SPILL REGION here (status item 130). It declared
+          // `burstLen = 4, stackRegionWordsPerCore = 1024`, carried over from
+          // JopDbFpgaTopVerilog, and `builtCoreConfig` built neither: one SDR
+          // core gets no burst, and this board has no stack cache to spill.
+          // Both are the build's to derive; `PresetIsBuiltTest` fails a preset
+          // that sets one to anything else.
+          cardTableBudgetBytes = 16 * 1024),
         useDspMul = true,
         bytecodes = Map("idiv" -> "hw", "irem" -> "hw", "imul" -> "hw")),
       devices = Map(

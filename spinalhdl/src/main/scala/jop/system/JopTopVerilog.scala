@@ -268,7 +268,9 @@ object JopTopVerilog {
       if (bc.nonEmpty)
         line(f"${p}HW bytecodes: ${bc.toSeq.sortBy(_._1).map { case (k, v) => s"$k=$v" }.mkString(", ")}")
       if (sys.coreConfig.useDspMul) line(f"${p}DSP multiply: yes")
-      if (sys.coreConfig.useStackCache) line(f"${p}Stack cache: on")
+      // AS BUILT (item 130): the preset's own flag is false on every board
+      // that has one, so this line was missing from all 22 builds that do.
+      if (jopConfig.builtCoreConfig(sys, sys.coreConfig).useStackCache) line(f"${p}Stack cache: on")
       val devList = devs.toSeq.sortBy(_._1).map { case (n, d) =>
         n + d.devicePart.map(pt => s" ($pt)").getOrElse("")
       }
