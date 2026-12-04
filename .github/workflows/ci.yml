@@ -859,7 +859,9 @@ jobs:
           make -C java tools
           make -C java runtime
           make -C java/apps/Small APP_NAME=CardMarkTest APP_PKG=test
-          ls -l build/ep4cgx150Serial/java/apps/Small/CardMarkTest.jop
+          make -C java/apps/Small APP_NAME=SmpMajorStop APP_PKG=test
+          ls -l build/ep4cgx150Serial/java/apps/Small/CardMarkTest.jop \
+                build/ep4cgx150Serial/java/apps/Small/SmpMajorStop.jop
 
       # CardTableTest needs no .jop and takes seconds. It covers marking,
       # tenure-window gating, the RMW forwarding path, and -- since item 131 --
@@ -951,6 +953,31 @@ jobs:
             exit 1
           fi
 
+      # Does every collection WAIT for the world to stop? (status item 181.)
+      # Here, not in its own job, because it needs a java/apps/Small image and
+      # this job already builds that tree. Only minorGc waited for
+      # IO_GC_HALTED; the major and incremental collectors wrote the halt
+      # request and went straight on, while a lock owner -- exempt from the
+      # halt by design -- kept running. RED on that runtime: 6 of 6 collections
+      # never acknowledged, 1,937 collector writes before the acknowledgement,
+      # and core 0 then crashed in its report. ~1M simulated cycles.
+      - name: Major collection waits for the world to stop
+        run: sbt "Test/runMain jop.system.JopSmpMajorStopSim" 2>&1 | tee majorstop.log
+
+      - name: Check major-stop result
+        run: |
+          if grep -q 'FAIL:' majorstop.log; then
+            echo "::error::JopSmpMajorStopSim: a collection did not wait for the world to stop"
+            grep -E 'FAIL:|PROBE|STW|SmpMajorStop' majorstop.log
+            exit 1
+          fi
+          if ! grep -q 'PASS: .* stop-the-worlds, the collector wrote nothing before each acknowledgement' majorstop.log; then
+            echo "::error::JopSmpMajorStopSim produced no verdict -- it did not run to completion"
+            tail -40 majorstop.log
+            exit 1
+          fi
+          grep -E 'PROBE|SmpMajorStop:' majorstop.log
+
       - name: Upload failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
@@ -960,5 +987,6 @@ jobs:
             cardtable.log
             cardstall.log
             cardmark.log
+            majorstop.log
           retention-days: 14
           if-no-files-found: warn

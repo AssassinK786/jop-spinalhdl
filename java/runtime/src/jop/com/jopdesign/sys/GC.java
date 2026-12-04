@@ -1437,10 +1437,45 @@ public class GC {
 	}
 
 	/**
+	 * STOP THE WORLD, and return only once it HAS stopped. Every collector
+	 * path halts through this; none writes `IO_GC_HALT=1` itself.
+	 *
+	 * IO_GC_HALT is a REQUEST. A core owning any lock is exempt from it by
+	 * design (Ihlu, CmpSync) so it can reach its monitorexit; a stack-cache
+	 * core must still flush its dirty banks; and a halted core stops only at its
+	 * next bytecode boundary (item 165). Only IO_GC_HALTED (`othersHalted`) says
+	 * all of that is done. Item 158 added this wait to minorGc alone; the major
+	 * collector (gcLocked) and the incremental one (startCycle, finishCycleNow)
+	 * went straight on to read roots, mark and move objects while a lock owner
+	 * kept running -- status item 181, red in `JopSmpMajorStopSim`.
+	 *
+	 * The wait TERMINATES because the lock manager stops admitting new owners
+	 * while gcHalt is asserted (it still services unlocks, and still lets an
+	 * existing owner nest, or an owner blocked on a nested `synchronized` would
+	 * never drain and this loop would never end). So the exempt set only shrinks.
+	 *
+	 * Deliberately unbounded. A bounded wait that gave up and proceeded would
+	 * restore the old behaviour silently, on the rare path, which is the worst
+	 * of both.
+	 *
+	 * Writes nothing to memory before IO_GC_HALTED reads 1 -- the probe in
+	 * `JopSmpMajorStopSim` holds every collection to that. On one core
+	 * IO_GC_HALTED reads 1 at once (the lock manager's tie-off).
+	 *
+	 * Caller MUST hold `mutex` -- see {@link #gc()}.
+	 */
+	static void haltWorld() {
+		Native.wr(1, Const.IO_GC_HALT);
+		int spins = 0;
+		while (Native.rd(Const.IO_GC_HALTED) == 0) spins++;
+		if (spins > haltWaitMax) haltWaitMax = spins;
+	}
+
+	/**
 	 * Start a new incremental GC cycle (STW root scan).
 	 */
 	static void startCycle() {
-		Native.wr(1, Const.IO_GC_HALT);
+		haltWorld();
 
 		grayList = GREY_END;
 
@@ -1462,7 +1497,7 @@ public class GC {
 	 * Drain all remaining incremental GC work (STW fallback).
 	 */
 	static void finishCycleNow() {
-		Native.wr(1, Const.IO_GC_HALT);
+		haltWorld();
 
 		if (gcPhase == PHASE_MARK) {
 			while (!markStep()) {
@@ -1594,10 +1629,9 @@ public class GC {
 	static void gcLocked() {
 		int gt0 = 0;
 		if (GC_TIMING) gt0 = Native.rd(Const.IO_US_CNT);
-		// Stop-the-world: halt all other cores during GC.
-		// This prevents concurrent SDRAM access that could see
-		// partially-moved objects during the compaction phase.
-		Native.wr(1, Const.IO_GC_HALT);
+		// Stop-the-world: halt all other cores during GC, and WAIT until they
+		// have stopped (item 181 -- this wrote the request and went on).
+		haltWorld();
 
 		// Generational mode keeps nursery handles on youngList, which this
 		// collector knows nothing about. Splice them back before doing anything
@@ -1936,7 +1970,7 @@ public class GC {
 			// So on a cached build the stack is read from that core's SPILL
 			// REGION in main memory instead. This is sound only because a halted
 			// core is also a FLUSHED one: `othersHalted` ANDs in stackFlushed
-			// (CmpSync/Ihlu), so the collector's spin on IO_GC_HALTED already
+			// (CmpSync/Ihlu), so the collector's spin on IO_GC_HALTED (haltWorld) already
 			// waited for every dirty bank to be written out.
 			//
 			// Region base for core c is STACK_SPILL_BASE - c*STACK_SPILL_WORDS,
@@ -2235,28 +2269,8 @@ public class GC {
 		//
 		// Safe to halt here because minorGc is only reached from allocGen,
 		// i.e. with `mutex` held — the invariant gc() documents.
-		Native.wr(1, Const.IO_GC_HALT);
-		// WAIT FOR IT TO TAKE EFFECT — status item 158.
-		//
-		// IO_GC_HALT is a REQUEST. A core owning any lock is exempt from it by
-		// design (Ihlu, CmpSync) so it can reach its monitorexit, and until
-		// 2026-09-14 nothing here waited: this method went straight on to mark,
-		// move and rewrite handles while such a core was still running. That is
-		// the shape that explains a lost reference and a wild-pointer crash
-		// equally well.
-		//
-		// The wait TERMINATES because the lock manager stops admitting new
-		// owners while gcHalt is asserted (it still services unlocks, and still
-		// lets an existing owner nest, or an owner blocked on a nested
-		// `synchronized` would never drain and this loop would never end). So
-		// the exempt set only shrinks.
-		//
-		// Deliberately unbounded. A bounded wait that gave up and proceeded
-		// would restore the old behaviour silently, on the rare path, which is
-		// the worst of both.
-		int spins = 0;
-		while (Native.rd(Const.IO_GC_HALTED) == 0) spins++;
-		if (spins > haltWaitMax) haltWaitMax = spins;
+		// WAITS for the world to stop -- status item 158, and see haltWorld().
+		haltWorld();
 		// Snapshot the mutator counter INSIDE the halt window.
 		int mtAtHalt = Native.rd(Const.IO_GC_MUTATOR);
 		if (GEN_TRACE) JVMHelp.wr("[gc");
