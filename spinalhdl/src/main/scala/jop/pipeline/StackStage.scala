@@ -1496,13 +1496,33 @@ case class StackStage(
     ar := a(spWidth - 1 downto 0).asUInt
   }
 
-  // VP + offset calculation (registered) — gate during rotation (rotBusyDly: vp0 is registered)
-  when(!rotBusyDly) {
+  // VP + offset calculation (registered). FROZEN WITH THE FREEZE ITSELF
+  // (rotBusy), NOT a cycle late -- status item 193.
+  //
+  // rotBusyDly is right for the registered effects of the PREVIOUS instruction
+  // (A, B, vp0, wrEnaDly): they land in the first stall cycle. vpadd is the
+  // opposite: its consumer is the HELD instruction -- `ld`/`st` of iload/istore
+  // n, the cycle after `nop opd` -- which replays on release and must find the
+  // value it would have used. By the first stall cycle `opd`'s low byte already
+  // holds the NEXT bytecode, so one more update made vpadd vp + that opcode.
+  // Measured on the stack-cache SMP build: a core halted on `iload 4` with a
+  // GC flush freezing it read local 184 (vp 88 + 0x60, iadd) in place of 92
+  // and added 0 to its sum. The only `stvp` in jvm.asm is nowhere near an
+  // `ld`/`st`, so holding vpadd one cycle earlier changes nothing else.
+  when(!rotBusy) {
     vpadd := vp0 + io.opd(6 downto 0).asUInt.resize(spWidth)
   }
 
-  // Operand delay pipeline
-  opddly := io.opd
+  // Operand delay pipeline. opddly HOLDS through the freeze, like vpadd above
+  // -- status item 193. bipush/sipush are `nop opd; ld_opd_* nxt`; the held
+  // `ld_opd` loads A the cycle after release from immval = imux(opddly), so
+  // opddly must still be the operand there. Ungated it shifted on through the
+  // freeze to the already-advanced `opd` -- the next opcode -- and a frozen
+  // bipush pushed that. immval needs no gate: it is recomputed from the held
+  // opddly with the held instruction's selImux on the release edge.
+  when(!rotBusy) {
+    opddly := io.opd
+  }
   immval := imux
 
   // ==========================================================================

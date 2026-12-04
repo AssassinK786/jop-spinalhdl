@@ -40,7 +40,7 @@ correctness defects, then capability gaps, then performance. A broken capability
 nothing depends on ranks below a measurement that could mislead someone.
 
 1. **[#181](#item-181)** — The major, classic and incremental GC never waited for `IO_GC_HALTED`. FIXED IN SIMULATION 2026-12-04: every path halts through `GC.haltWorld()`; `JopSmpMajorStopSim` went from 0 of 6 collections acknowledged and 1,937 collector writes before the acknowledgement (and a crashed core 0) to 6 of 6 and 0, guarded in CI. Open for a board run
-2. **[#193](#item-193)** — On the stack-cache SMP build core 1's locals come out WRONG across a minor collection (`JopSmpStackLoopCacheSim`, deterministic), and whether they do depends only on where the runtime's code sits -- HEAD passes, a variant executing HEAD's exact collector code at other addresses fails. Item 165's protocol holds throughout; cause not found
+2. **[#193](#item-193)** — A stack-cache freeze let three registers move under the instruction it held (`jmp_addr`, `vpadd`, `opddly`): a halted core branched 11,549 bytes wild and re-entered `main()`, or read the wrong local. FIXED IN SIMULATION 2026-12-04, red-then-green in two unit tests, one formal property and both failing images; open for a board run on a stack-cache SMP build (Wukong SDR)
 3. **[#182](#item-182)** — `System.arraycopy` reads its raw pointers once and writes across bytecode boundaries, so a collection that moves the destination mid-copy leaves the rest of the copy in the dead nursery copy, uncarded
 4. **[#183](#item-183)** — Software `idiv`/`irem` (the default) give wrong answers for `Integer.MIN_VALUE` with |divisor| > 2^30 -- `MIN_VALUE / MAX_VALUE` is 0, not -1 -- and `lrem` likewise at `Long.MIN_VALUE` on EVERY preset; the hardware divider is right, so presets disagree
 5. **[#178](#item-178)** — The JOP cluster carrier (four i9+ on one board, linked by a mesh) is not made yet: one bitstream serves all four sockets, taking its straps and its UART pins from the PCB's tables, and builds clean in Vivado; the PCB netlist matches pin plan v2, and in the layout each link's lines match in length to 1.1 mm. XDC fixes go back to its designer, and bank VCCO, the speed grade, the ETH1 LED pins, the Ethernet pairs' impedance and what the modules' flash holds stay open. Ranked here because the plan has to settle before the board is made
@@ -231,7 +231,7 @@ Exactly the items in [§1](#1-outstanding-now--in-priority-order), sorted by ID.
 - **[190](#item-190)** — the hardware float/double units flush subnormals to zero; Java requires gradual underflow
 - **[191](#item-191)** — the microcode toolchain fails silently
 - **[192](#item-192)** — facts restated across languages with nothing tying the copies, and the coverage the round found missing
-- **[193](#item-193)** — on the stack-cache SMP build a core's locals come out wrong across a collection, depending only on where the runtime's code sits
+- **[193](#item-193)** — a stack-cache freeze let the branch target, the local address and the immediate move under the held instruction (fixed in simulation)
 
 ### Closed
 
@@ -5696,9 +5696,10 @@ core `IO_GC_HALTED` reads 1 at once (the lock manager's tie-off).
 acknowledgement; and on the stack-cache build (`wukongSdrSmpSim 2`)
 `JopSmpStackLoopCacheSim` with `SmpGcTest` -- 16 stop-the-worlds, core 1 never
 executed after the acknowledgement, `SMPGC OK`. **The same sim with
-`SmpStackLoop` FAILS** -- one pass of five a wrong sum -- and that is
+`SmpStackLoop` FAILED** -- one pass of five a wrong sum -- and that was
 [item 193](#item-193), not this fix: a variant whose eight minor collections
-execute exactly HEAD's code fails too; only where the code sits differs.
+execute exactly HEAD's code failed too; only where the code sits differed.
+Item 193's RTL fix (2026-12-04) turns both images green.
 
 **Still to do.** A board run of `SmpMajorStop` -- an A/B on the EP4CGX150 at 8
 cores, as item 165 closed on. The incremental collector's paths share the fix
@@ -6072,50 +6073,86 @@ seen to fail first where the code it guards can be broken.
 
 <a id="item-193"></a>
 
-### Item 193 — On the stack-cache SMP build a core's locals come out wrong across a collection, depending only on where the runtime's code sits
+### Item 193 — A stack-cache freeze let three registers move under the instruction it held: a halted core took a wild branch, read the wrong local, or would push the wrong constant — FIXED IN SIMULATION 2026-12-04
 
-**Found 2026-12-04** while verifying [item 181](#item-181). **Reproduced,
-deterministic per image; cause not found.**
+**Found 2026-12-04** while verifying [item 181](#item-181), as "core 1's locals
+come out wrong across a collection, depending only on where the runtime's code
+sits". **The locals were never corrupted.** Three registers that an instruction
+held by a stack-cache freeze consumes on release kept updating during the
+freeze.
 
-`JopSmpStackLoopCacheSim` (`wukongSdrSmpSim 2`: two cores, SDRAM, stack cache)
-running `SmpStackLoop`: core 1 sums 0..19999 in locals, a pass at a time, while
-core 0 runs eight minor collections. Item 165 recorded this green on
-2026-11-12. Images built from four runtimes:
+**THE MECHANISM.** A stack-cache freeze (`rotBusy`: a rotation, or the GC flush
+of item 133) holds the microinstruction in decode and replays it on release.
+Everything that instruction reads must therefore hold too. The bytecode fetch
+stage holds `jpc`, `jopd` and `jinstr`, and the stack stage holds A, B and vp a
+cycle late (`rotBusyDly`), which is right for the previous instruction's
+registered effects. But by the time an operand-using instruction is in decode,
+`opd`'s low byte has already advanced to the NEXT bytecode, so any register
+computed from `opd` that took one more update during the freeze became "operand
+high bits ## next opcode":
 
-| runtime | passes | wrong | first wrong sum (want 199,990,000) |
-|---|---:|---:|---|
-| HEAD (before item 181) | 3 | 0 | -- |
-| item 181's fix, seed 1599329153 | 5 | 1 | 199,978,344 |
-| item 181's fix again, seed 1245618704 | 5 | 1 | 199,978,344 |
-| item 181's fix with `minorGc`'s spin INLINED as HEAD has it | 1 | 1 | 200,002,276 |
+| register | consumer (held in decode) | what the release did |
+|---|---|---|
+| `jmp_addr` (BytecodeFetchStage), never gated | `jbr` of goto/if* | branched to jpc_br + (opd ## next opcode) |
+| `vpadd` (StackStage), gated a cycle late | `ld`/`st` of iload/istore n | read/wrote local vp + next opcode |
+| `opddly` (StackStage), never gated | `ld_opd_*` of bipush/sipush | pushed the next opcode (found by audit; red in a unit test, not seen in a run) |
 
-The last row is the evidence that this is not item 181's logic. No major or
-incremental collection runs in this app (8 stop-the-worlds = 8 minors), so its
-eight collections execute exactly HEAD's instructions; the only difference is
-`haltWorld()` existing and being called from paths that never run -- that is,
-code addresses. The result does not depend on the simulator seed.
+**Measured** with `JopSmpStackLocalSim` (new: shadows every stack write core 1
+makes and checks `s += i; i++` write by write, then traces the pipeline):
 
-What the probe saw in every failing run: core 1 never executed and had no
-memory transaction after the acknowledgement, the acknowledgement was never
-withdrawn, core 1 ran 3-5 cycles between the halt and stopping (as designed),
-and the root port never took core 1's stack-RAM address (the cached design
-reads the spill region instead). So the protocol item 165 fixed holds, and a
-local still changes. Wrong by -11,656 and +12,276: not a bit flip, more like a
-partial sum from another pass or a stale word restored.
+- *Item 181's inline-variant image.* Core 1 was halted on goto's `jbr` and the
+  flush froze it 2,135 cycles. `jmp_addr` recomputed to 1704 + 0x2d1d = 13253 in
+  place of 1704 - 19; core 1 ran a nop sled through the method cache, re-entered
+  `main()`, and the restarted pass reported 200,002,276. All four passes before
+  the restart were exact.
+- *Item 181's image.* Core 1 was halted with `iload 4` in decode. `vpadd` became
+  88 + 0x60 (`iadd`) = 184; the replayed `iload` read 0 there in place of
+  `i` = 11,656, and `s += i` added nothing: 199,990,000 - 11,656 = 199,978,344.
 
-Candidates, none tested: the spill/fill of core 1's banks around a collection
-(a word restored from the spill region that the flush did not write, or wrote
-from the wrong bank); core 0's own stack DMA running at the same time as core
-1's flush; a timing-dependent path in the stack cache's rotation (item 163
-records ~0.1 ns of margin there, though this is a functional simulation).
-`SmpGcTest` on the same build passes, so a workload that keeps its live
-values in locals across a halt is what catches it.
+Whether it happens depends on the halt landing on exactly that cycle, which is
+why only code addresses (core 0's timing) moved it, and why HEAD happened to
+pass.
 
-**Next:** dump core 1's stack-cache banks and spill region at the halt and at
-release in the failing image, and find the first word that differs from what
-core 1 left. Keep the failing image (any runtime source edit moves it).
-Hardware: the EP4CGX150 8-core board run that closed item 165 used a cache-less
-build; whether a stack-cache board computes wrong sums is unmeasured.
+**THE FIX.** `jmp_addr` and `opddly` update only when not frozen, and `vpadd`
+is gated by `rotBusy` rather than `rotBusyDly`. `vpadd`'s only consumers are
+`ld nxt` and `st nxt` straight after `nop opd`, and the one `stvp` in jvm.asm
+is nowhere near them, so holding it a cycle earlier changes nothing else.
+
+**Red then green:**
+
+| check | without the fix | with it |
+|---|---|---|
+| `BytecodeFetchStageTest` "goto taken after a freeze that begins on the branch cycle" | jpc 0x599 | 5 |
+| `BytecodeFetchStageFormal` "stall holds the branch target" (BMC 8; vacuous at 4) | fails | proves |
+| `StackCacheFlushTest` "...iload n or bipush in decode keeps the operand" (vpadd, then immediate) | 0x60, then 0x60 | 4, 4 |
+| `JopSmpStackLoopCacheSim`, item 181's inline-variant image | 1 pass, 1 wrong (restart) | 5 passes, 0 wrong |
+| `JopSmpStackLoopCacheSim`, item 181's image | 5 passes, 1 wrong | 5 passes, 0 wrong |
+
+**Regressions** (all three fixes): on the stack-cache SMP build `SmpGcTest` (16
+stop-the-worlds, `SMPGC OK`), `SmpDeepFlush` (three banks + rotation) and
+`JopSmpStackCacheSdramSim` PASS; on the single-core stack cache
+(`JopJvmTestsStackCacheBramSim`, wukongDdr3 images) DeepAll 4 of 4 and DoAll 68
+of 68; without a cache `JopSmpStackLoopSim`, `JopSmpMajorStopSim`,
+`JopSmpBramSim`, `JopCardMarkSim` PASS and `JopJvmTestsBramSim` 68 of 68. Unit and
+formal: the stack-stage, stack-cache and decode-stall suites (99 tests) and the
+fetch-stage suites (45 unit, 7 formal) all pass, as does `FormalDepthGuardTest`.
+
+**Rotations reach it too.** A rotation freezes the instruction whose push or
+pop needs it, so an `iload n` (n >= 4) or `bipush`/`sipush` pushing across a bank
+boundary would have read the wrong local or pushed the wrong constant on any
+stack-cache build, single-core included (`jbr` itself moves no SP, so the
+branch case needs a GC halt or a debug halt). Not measured on its own.
+
+**Who is exposed.** Builds with a stack cache: every DDR3 single-core build and
+SDR on the Wukong and i9+ (`effectiveUseStackCache`). The EP4CGX150 builds have
+none, so item 165's and item 181's EP4CGX150 runs could not see it.
+
+**Still to do.** A board run on a stack-cache SMP build: `SmpStackLoop` on the
+Wukong SDR (2+ cores), before/after. Open until then.
+
+**Guards:** the three unit/formal tests above, in CI's `jop.pipeline.*` and
+`jop.formal.*` suites. `JopSmpStackLoopCacheSim` is in no CI job; it needs a
+`wukongSdrSmpSim 2` image.
 
 <a id="item-69"></a>
 

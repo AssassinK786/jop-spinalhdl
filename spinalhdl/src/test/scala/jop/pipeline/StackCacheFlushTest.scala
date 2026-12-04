@@ -79,6 +79,8 @@ class StackCacheFlushTest extends AnyFunSuite {
       // the command channel is what arbiter contention actually looks like.
       val memStall   = in Bool()
       val gcFlushReq = in Bool()
+      // The bytecode operand, for the vpadd test (item 193).
+      val opd        = in Bits(16 bits)
       val gcFlushDone = out Bool()
       val rotState   = out UInt(3 bits)
       val bankDirty  = out Bits(3 bits)
@@ -103,7 +105,9 @@ class StackCacheFlushTest extends AnyFunSuite {
     // as whatever A holds.
     stackStg.io.din := io.din
     stackStg.io.dirAddr := io.wrAddr.resized
-    stackStg.io.opd := 0
+    stackStg.io.opd := io.opd
+    stackStg.vpadd.simPublic()
+    stackStg.immval.simPublic()
     stackStg.io.jpc := 0
     stackStg.io.selSub := False
     stackStg.io.selAmux := io.selAmux
@@ -165,7 +169,7 @@ class StackCacheFlushTest extends AnyFunSuite {
     dut.io.wrEna #= false; dut.io.wrAddr #= 0; dut.io.gcFlushReq #= false
     dut.io.din #= 0; dut.io.selLmux #= 0; dut.io.selAmux #= false
     dut.io.enaA #= false; dut.io.enaAr #= false; dut.io.selWra #= 7
-    dut.io.memStall #= false
+    dut.io.memStall #= false; dut.io.opd #= 0
   }
 
   /** Write one word at `addr` through the AR path, marking its bank dirty. */
@@ -223,6 +227,53 @@ class StackCacheFlushTest extends AnyFunSuite {
         dut.io.gcFlushReq #= false
         dut.clockDomain.waitRisingEdge(3)
       }
+    }
+  }
+
+  /**
+   * A FLUSH THAT FREEZES AN `iload n` HOLDS ITS LOCAL'S ADDRESS -- status item 193.
+   *
+   * `iload n` is `nop opd; ld nxt`, and `ld` reads local `vpadd = vp + opd`,
+   * registered from the operand. A freeze that begins with `ld` in decode
+   * holds `ld`, which replays on release and must find the address it would
+   * have used. By then `opd`'s low byte already holds the NEXT bytecode. With
+   * vpadd gated a cycle late (rotBusyDly) it took one more update in the first
+   * stall cycle and became vp + that opcode: on the stack-cache SMP build a
+   * core halted on `iload 4` read local 184 (vp 88 + 0x60, iadd) in place of 92
+   * and added 0 to its sum.
+   *
+   * Here vp0 = 0, so vpadd = opd(6:0): set it to 4, start a flush, change the
+   * operand to 0x60 in the first stall cycle, and require 4 on release.
+   */
+  test("a flush that begins with iload n or bipush in decode keeps the operand") {
+    compiled.doSim("flush-holds-vpadd") { dut =>
+      dut.clockDomain.forkStimulus(10)
+      defaults(dut)
+      dut.clockDomain.waitRisingEdge(5)
+      dirtyAt(dut, bankAddr(0))
+      dut.io.opd #= 4
+      dut.clockDomain.waitRisingEdge(3); sleep(1)
+      assert(dut.stackStg.vpadd.toInt == 4, s"setup: vpadd ${dut.stackStg.vpadd.toInt}, want 4")
+
+      dut.io.gcFlushReq #= true
+      var cycles = 0
+      while (!dut.io.rotBusy.toBoolean && cycles < 100) { dut.clockDomain.waitRisingEdge(); sleep(1); cycles += 1 }
+      assert(dut.io.rotBusy.toBoolean, "the flush never froze the stage")
+      // First stall cycle: the operand register moves on to the next bytecode.
+      dut.io.opd #= 0x60
+      while (dut.io.rotBusy.toBoolean && cycles < 20000) { dut.clockDomain.waitRisingEdge(); sleep(1); cycles += 1 }
+      assert(!dut.io.rotBusy.toBoolean, "the flush never released")
+      // The release cycle: the held `ld` executes now, with this vpadd.
+      val v = dut.stackStg.vpadd.toInt
+      println(s"[vpadd] froze after $cycles cycles; vpadd on release $v")
+      assert(v == 4, f"vpadd on release is $v (0x$v%x), want 4: the held iload reads the wrong local")
+      // `bipush`/`sipush` (`nop opd; ld_opd_* nxt`): the held `ld_opd` executes
+      // the cycle after release, from `immval = imux(opddly)` -- the operand
+      // delayed one cycle. It must still be the operand, not the next opcode.
+      // (selImux = 0 here: immval = opddly(7:0) zero-extended.)
+      dut.clockDomain.waitRisingEdge(); sleep(1)
+      val imm = dut.stackStg.immval.toLong
+      assert(imm == 4, f"immediate after release is $imm (0x$imm%x), want 4: a held bipush pushes the next opcode")
     }
   }
 

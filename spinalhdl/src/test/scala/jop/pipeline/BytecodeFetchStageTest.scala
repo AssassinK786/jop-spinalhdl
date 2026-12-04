@@ -495,6 +495,76 @@ class BytecodeFetchStageTest extends AnyFunSuite {
     }
   }
 
+  // A FREEZE THAT BEGINS ON THE BRANCH CYCLE -- status item 193.
+  //
+  // `jbr` comes from the held microinstruction, so a freeze that starts in the
+  // cycle it is asserted holds it for the whole freeze, and the branch is taken
+  // on release. The target it takes is `jmp_addr`, registered from jopd and the
+  // RAM byte -- and while frozen the RAM reads the byte AT jpc (the next
+  // opcode), not the operand. If `jmp_addr` keeps recomputing during the
+  // freeze, the release jumps to jpc_br + (operand high bits ## next opcode).
+  //
+  // Measured 2026-12-04, SmpStackLoop on the stack-cache SMP build: core 1
+  // was halted on goto's `jbr`, the flush froze it 2,135 cycles, and it
+  // released to 1704 + 0x2d1d = 13253 in place of 1704 - 19, ran a nop sled
+  // through the method cache and re-entered main().
+  test("BytecodeFetchStage: goto taken after a freeze that begins on the branch cycle") {
+    val jbcData = Seq(
+      0xA7,  // goto at 0
+      0x00,  // offset high
+      0x05,  // offset low: target 0 + 5
+      0x99,  // the next bytecode: what the RAM reads while frozen
+      0x99,
+      0xAA
+    )
+    bcfSimConfig.compile(createDut(jbcData)).doSim { dut =>
+      dut.clockDomain.forkStimulus(period = 10)
+      dut.clockDomain.assertReset()
+      dut.io.jpc_wr #= false
+      dut.io.din #= 0
+      dut.io.jfetch #= false
+      dut.io.jopdfetch #= false
+      dut.io.jbr #= false
+      dut.io.stall #= false
+      dut.io.zf #= false
+      dut.io.nf #= false
+      dut.io.eq #= false
+      dut.io.lt #= false
+      dut.io.irq #= false
+      dut.io.exc #= false
+      dut.io.ena #= false
+      dut.clockDomain.waitSampling()
+      dut.clockDomain.deassertReset()
+      dut.clockDomain.waitSampling()
+      dut.clockDomain.waitSampling()
+      sleep(1)
+
+      dut.io.jfetch #= true
+      dut.clockDomain.waitSampling()
+      dut.io.jfetch #= false
+      dut.io.jopdfetch #= true
+      dut.clockDomain.waitSampling()
+      dut.clockDomain.waitSampling()
+      dut.io.jopdfetch #= false
+      sleep(1)
+
+      // The branch cycle, frozen: jbr held, nothing may move.
+      dut.io.jbr #= true
+      dut.io.stall #= true
+      for (_ <- 0 until 10) {
+        dut.clockDomain.waitSampling()
+        sleep(1)
+        assert(dut.io.jpc_out.toInt == 3, s"jpc moved while frozen: ${dut.io.jpc_out.toInt}")
+      }
+      // Release: the held jbr takes the branch.
+      dut.io.stall #= false
+      dut.clockDomain.waitSampling()
+      sleep(1)
+      val jpc = dut.io.jpc_out.toInt
+      assert(jpc == 5, f"goto released from a freeze went to $jpc (0x$jpc%x), want 5")
+    }
+  }
+
   test("BytecodeFetchStage: ifeq branch taken") {
     // Test conditional branch (ifeq, tp=9) when zf=1
     val jbcData = Seq(

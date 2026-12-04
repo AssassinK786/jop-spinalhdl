@@ -319,7 +319,17 @@ case class BytecodeFetchStage(
   // Target = jpc_br + sign_extend(jopd_high & jbc_q)
   // Using upper bits of jopd and current jbc_q to form 16-bit signed offset
   val branchOffset = (jopd(config.jpcWidth - 8 downto 0) ## jbcData).asSInt.resize(config.jpcWidth + 1 bits)
-  jmp_addr := (jpc_br.asSInt + branchOffset).asUInt
+  // FROZEN WITH jpc, jopd and jpc_br -- status item 193. `jbr` comes from the
+  // held microinstruction, so a freeze that begins in the branch cycle holds it
+  // and the branch is taken on release, from THIS register. While frozen the
+  // RAM reads the byte at jpc (see jbcAddr), i.e. the next opcode, not the
+  // operand; recomputed through the freeze, the target became
+  // jpc_br + (operand high bits ## next opcode). Measured: a core halted on
+  // goto's `jbr` for a stack-cache flush released to 1704 + 0x2d1d in place of
+  // 1704 - 19 and ran a nop sled back into main().
+  when(!io.stall) {
+    jmp_addr := (jpc_br.asSInt + branchOffset).asUInt
+  }
 
   // Branch condition evaluation (combinational)
   // Note: jmp was forward-declared earlier for use in jbcAddr calculation

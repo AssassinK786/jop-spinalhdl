@@ -149,6 +149,28 @@ class BytecodeFetchStageFormal extends SpinalFormalFunSuite {
       })
   }
 
+  // THE BRANCH TARGET IS FROZEN TOO -- status item 193. `jbr` is held by the
+  // freeze like jfetch, so a freeze that begins on the branch cycle takes the
+  // branch on release, from `jmp_addr`. Recomputed while frozen (the RAM then
+  // reads the byte at jpc, not the operand) it sent a halted core 11,549 bytes
+  // past its goto. `jmp_addr` has no port, so it is pulled up to assert on.
+  // DEPTH 8, not 4: at 4 it passed WITHOUT the fix (seen 2026-12-04) -- the
+  // RAM byte under the read must first be made to differ, which takes a write
+  // through jbcWrEn and the read latency. Red at 8 without the hold.
+  test("stall holds the branch target") {
+    formalConfig
+      .withBMC(8)
+      .doVerify(new Component {
+        val dut = FormalDut(BytecodeFetchStage())
+        assumeInitial(ClockDomain.current.isResetActive)
+        setupAllInputs(dut)
+        val jmpAddr = dut.jmp_addr.pull()
+        when(pastValidAfterReset() && past(dut.io.stall)) {
+          assert(stable(jmpAddr))
+        }
+      })
+  }
+
   test("no double acknowledge") {
     formalConfig
       .withBMC(4)
