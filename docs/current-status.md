@@ -39,8 +39,8 @@ answer about the evidence costs confidence in every result built on it — then
 correctness defects, then capability gaps, then performance. A broken capability
 nothing depends on ranks below a measurement that could mislead someone.
 
-1. **[#182](#item-182)** — `System.arraycopy` reads its raw pointers once and writes across bytecode boundaries, so a collection that moves the destination mid-copy leaves the rest of the copy in the dead nursery copy, uncarded
-2. **[#183](#item-183)** — Software `idiv`/`irem` (the default) give wrong answers for `Integer.MIN_VALUE` with |divisor| > 2^30 -- `MIN_VALUE / MAX_VALUE` is 0, not -1 -- and `lrem` likewise at `Long.MIN_VALUE` on EVERY preset; the hardware divider is right, so presets disagree
+1. **[#183](#item-183)** — Software `idiv`/`irem` (the default) give wrong answers for `Integer.MIN_VALUE` with |divisor| > 2^30 -- `MIN_VALUE / MAX_VALUE` is 0, not -1 -- and `lrem` likewise at `Long.MIN_VALUE` on EVERY preset; the hardware divider is right, so presets disagree
+2. **[#194](#item-194)** — `System.arraycopy` copies one word per element, but a `long[]` or `double[]` element is two: a copy of n longs moves n words from the wrong offsets, so half the elements are not copied and the rest land in the wrong slots. Inferred from the code; the runtime's own `Arrays.copyOf(long[])` loops instead, so only application code is exposed
 3. **[#178](#item-178)** — The JOP cluster carrier (four i9+ on one board, linked by a mesh) is not made yet: one bitstream serves all four sockets, taking its straps and its UART pins from the PCB's tables, and builds clean in Vivado; the PCB netlist matches pin plan v2, and in the layout each link's lines match in length to 1.1 mm. XDC fixes go back to its designer, and bank VCCO, the speed grade, the ETH1 LED pins, the Ethernet pairs' impedance and what the modules' flash holds stay open. Ranked here because the plan has to settle before the board is made
 4. **[#184](#item-184)** — Hardware float/double: `(int)16777216f` is 0 -- `f2i` wraps for 2^24..2^31 -- and mixed-sign add/subtract rounds 1 ulp high; five presets, DoAll has no such case
 5. **[#190](#item-190)** — The hardware float/double units flush subnormals to zero, so `fcmpl(Float.MIN_VALUE, 0f)` differs by preset. DECIDED: the hardware does what Java requires. Also software `fcmp*` pushes a raw difference, not -1/0/1
@@ -217,7 +217,6 @@ Exactly the items in [§1](#1-outstanding-now--in-priority-order), sorted by ID.
 - **[170](#item-170)** — the XC7A100T on the DB_FPGA V5 loses received frames at 1 Gb/s when the data toggles, and each loss blacks the receiver out
 - **[178](#item-178)** — The JOP cluster carrier's mesh builds clean as one bitstream for all four sockets, and its PCB netlist matches the plan; questions stay open before it is made
 - **[179](#item-179)** — A method call and its return cost ~130 cycles, about half of Kfl's; `idle/direct` is mostly their memory reads
-- **[182](#item-182)** — `System.arraycopy` keeps writing to the old copy if a collection moves the array mid-copy
 - **[183](#item-183)** — software `idiv`/`irem` and `lrem` give wrong answers at `MIN_VALUE` with a large divisor
 - **[184](#item-184)** — hardware float/double: `f2i` wrong from 2^24 to 2^31; mixed-sign add/subtract rounds 1 ulp high
 - **[185](#item-185)** — stack overflow is raised once per run, and the stack cache's spill-region fault is lost with it
@@ -228,6 +227,7 @@ Exactly the items in [§1](#1-outstanding-now--in-priority-order), sorted by ID.
 - **[190](#item-190)** — the hardware float/double units flush subnormals to zero; Java requires gradual underflow
 - **[191](#item-191)** — the microcode toolchain fails silently
 - **[192](#item-192)** — facts restated across languages with nothing tying the copies, and the coverage the round found missing
+- **[194](#item-194)** — `System.arraycopy` treats a `long[]`/`double[]` element as one word
 
 ### Closed
 
@@ -331,6 +331,7 @@ Marked closed in the heading or here, sorted by ID.
 - **[177](#item-177)** — ~~CI's all-compute-units job stopped at a count of 59 written into it, so DoAll's last nine tests never ran with the compute units on~~ — CLOSED 2026-11-05: the sim runs to DoAll's own count, and CI judges every JVM-suite log by it; every DoAll sim judges by its own count (`check-doall-verdict.sh`); `check-doall-log.sh`, `SimVerdictTest`, `check-doall-verdict.sh`
 - **[180](#item-180)** — ~~fifteen formal properties check nothing: below BMC depth 4 an assertion under `pastValidAfterReset()` is never reached~~ — CLOSED 2026-12-03: all fifteen run at depth 4; each was proved red by breaking the feature it guards (12 RTL mutations for the last eleven); `ShiftFormal` "full shift by 31" was itself wrong and is fixed; `FormalDepthGuardTest` fails any BMC depth below 4
 - **[181](#item-181)** — ~~major, classic and incremental GC never wait for the halt acknowledgement~~ — CLOSED 2026-12-05: every collector halts through `GC.haltWorld()`; A-E115FB DDR2 2-core A/B 0/10 control vs 11/11 fix (p = 2.8e-6)
+- **[182](#item-182)** — ~~`System.arraycopy` keeps writing to the old copy if a collection moves the array mid-copy~~ — CLOSED 2026-12-05: the copy runs in 64-element chunks under `GC.mutex`, re-reading the data pointers per chunk; `JopSmpArrayCopySim` red then green; A-E115FB DDR2 2-core A/B 0/10 control vs 10/10 fix (p = 5.4e-6)
 - **[193](#item-193)** — ~~a stack-cache freeze let the branch target, the local address and the immediate move under the held instruction~~ — CLOSED 2026-12-04: fixed in `1504d2b3`; Wukong SDR 2-core A/B 0/20 control vs 20/20 fix (p = 7.3e-12)
 
 ### Records
@@ -5740,7 +5741,7 @@ and no `FAIL:`.
 
 <a id="item-182"></a>
 
-### Item 182 — `System.arraycopy` keeps writing to the old copy if a collection moves the array mid-copy
+### Item 182 — ~~`System.arraycopy` keeps writing to the old copy if a collection moves the array mid-copy~~ — CLOSED 2026-12-05: fixed, red then green in simulation, and an A-E115FB A/B of 0/10 against 10/10
 
 **Found 2026-12-03** by boundary review B16 ([item 110](#item-110)).
 **Inferred from the code; not run.**
@@ -5765,6 +5766,114 @@ while collections can run.
 a tenured `Object[]` while core 0 forces minor GCs; afterwards every
 destination element must be the source's. (This is also [item 192](#item-192)'s
 missing `arraycopy`-across-a-minor-GC coverage.)
+
+**FIXED 2026-12-05** — red then green in simulation, and on the A-E115FB.
+
+**The test.** `SmpArrayCopy` (`java/apps/Small/src/test/`), run by
+`JopSmpArrayCopySim` (2 cores, 64 KB). Core 0 allocates `tenured`, an
+`Object[N]`, drives two minor collections so it is promoted, and then allocates
+garbage, paced so core 1 still gets the allocation lock, until it has driven
+`MINORS` more minors. Core 1 loops:
+
+- it checks that `tenured` still holds last round's `Item`s, by id. That proves
+  the young references `arraycopy` stored into tenured memory were carded and
+  kept (kind 3);
+- it builds a young `Object[N]` of fresh `Item`s and copies it into a young
+  destination (kind 1) and into `tenured` (kind 2), checking every element by
+  identity;
+- it copies a young `int[INTS]` four times into fresh young arrays (kind 4), and
+  moves it up by one within itself, a backward overlapping copy (kind 5). INTS
+  is at least four of the fix's 64-element chunks, so the sim exercises the
+  chunk loop and the backward path, which an N = 32 copy (one chunk) does not.
+
+A copy counts as OVERLAPPED when `GC.gcMinorCount` changed while it ran. The
+verdict is INCONCLUSIVE when core 0 drove fewer minors than asked for, or core
+1 ran fewer than two rounds. The overlap count is reported but not required.
+The fix keeps collections out of each chunk, and in the sim core 1 takes the
+mutex back between chunks before core 0's collector gets it, so there no fixed
+copy overlaps (0 of 56; core 0 still finished its minors in the same cycles, so
+it is not starved). On the board 15 of 861 do. A green run alone therefore
+proves nothing; the red run on the old runtime is what shows the test reaches
+the hazard. `N`, `MINORS`, `INTS` and the garbage size scale with the nursery:
+
+| | nursery | N | INTS | MINORS |
+|---|---|---|---|---|
+| sim | ~14 KB of heap | 32 (the floor) | 256 | 24 |
+| A-E115FB | 1 M words | 2048 (the cap) | 2048 | 200 |
+
+A first board run at N = 32 overlapped 0 of 5,036 copies: a minor there is
+rare against a 32-element copy.
+
+Two test traps, both fixed in the test. The report must not allocate:
+`Integer.toString` starts a minor a few frames deeper than the junk loop, and
+on the BRAM stack that was a StackOverflowError before any number printed, on
+both runtimes. Without pacing, core 0 starved core 1 of the allocation lock
+after one round. And core 0 must wait for core 1 to finish its round before it
+reports: on the board a round of 2048-element copies outlasted a short wait,
+and the report, printed while core 1 still allocated, stopped mid-line for
+good (twice, at the same byte).
+
+**Simulation** (`ep4cgx150Serial` image, final test):
+
+| runtime | rounds | copies | overlapped | bad | first | verdict | cycles |
+|---|---|---|---|---|---|---|---|
+| HEAD (unfixed) | 8 | 56 | 2 | 8 | kind 1, round 0, index 17 | FAIL | 8.32 M |
+| fix | 8 | 56 | 0 | 0 | | OK, `PASS:` | 8.55 M |
+
+Earlier versions of the test gave the same split (unfixed bad 2 to 14, fixed
+bad 0) on every run.
+
+
+**The fix** (`System.java`). The bounds check comes first; it reads only the
+handle, and handles do not move. The copy then runs in chunks of
+`COPY_CHUNK` = 64 elements, each under `synchronized (GC.getMutex())`, and each
+chunk re-reads both data pointers. Every collector runs holding that mutex, and
+on JOP `synchronized` also keeps interrupts, and so preemption, off on this
+core, so the data cannot move during a chunk. A backward (overlapping) move takes
+its chunks from the top down. Chunking keeps a long copy from stalling other
+cores' allocations, and from holding interrupts off, for its whole length.
+Before `GC.init` there is no mutex and nothing runs concurrently, so the copy
+goes unlocked.
+
+`multiNew` already did this; `arraycopy` now does the same. CmpSync's global
+lock is not reentrant, but an `arraycopy` inside a `synchronized` block nests a
+monitor exactly as an allocation there already does, so this adds no new case.
+
+**Regressions, fixed runtime:** `JopJvmTestsBramSim` 68/68, `JopSmpBramSim`,
+`JopCardMarkSim`, `JopSmpMajorStopSim`, `JopSmpStackLoopSim`,
+`JopSmpArrayCopySim`: all PASS.
+
+**HARDWARE A/B, 2026-12-05.** `ae115fbDdr2Smp 2`, the seed-5 bitstream from
+[item 181](#item-181) (+0.410 ns at slow 100 °C), loaded fresh for every run.
+Control: HEAD's `System.java` (image md5 `5bf15580`). Fix: this change
+(`396f63c9`). Ten interleaved rounds:
+
+| arm | runs | rounds | copies | overlapped | bad | verdict |
+|---|---|---|---|---|---|---|
+| control | 10 | 136 | 272 | 2 | 2 (first: kind 1, round 71, index 569) | 10/10 FAIL |
+| fix | 10 | 134 | 268 | 6 | 0 | 10/10 OK |
+
+Every run printed the same counts: each run starts the same image the same
+way, so the interleaving repeats exactly. Fisher exact, 0/10 vs 10/10: p =
+1/C(20,10) = 5.4e-6. That A/B ran the test before it gained the `int[]` copies
+and the longer wait, and most verdict lines came back cut short. The counts
+line was intact in all 20, every fix run's verdict starts `SMPARRAYCOPY O`
+(only OK does), and every control run counts `bad 2`, which is never OK.
+
+The final test on the fix: `n 2048 minors 200 rounds 123 copies 861 overlapped
+15 phase 6 bad 0 done 1`, then `SMPARR` and `K` with 8 bytes lost between them:
+OK is the only verdict ending in K. **The A-E115FB 2-core console loses runs of
+bytes** (here 8 in a row; in the A/B, runs mid-line followed by `JVM exit!`).
+That is not item 182, and cause is not looked into; until it is, read a run
+there by its counts line. Logs: `build/item182-hw/runs/` (gitignored).
+
+**Not covered:** more than 2 cores; a major collection (compaction) during a
+copy, which the same lock covers but the test does not aim for; `long[]`/`double[]`,
+which `arraycopy` gets wrong regardless ([item 194](#item-194)).
+
+**Guard:** CI's card-table job runs `JopSmpArrayCopySim` and requires its
+`PASS:` line.
+
 
 <a id="item-183"></a>
 
@@ -6088,7 +6197,7 @@ divergence nobody would see.
 - `SysFormal` does not check "write 13 → `gcHalt`" or "read 8 →
   `othersHalted`".
 - No test of `aastore`, `arraycopy` or `putstatic` storing a young reference
-  into tenured memory across a minor GC (`putfield` only).
+  into tenured memory across a minor GC (`putfield` only). `arraycopy` is covered since 2026-12-05 by `SmpArrayCopy` ([item 182](#item-182)): young references copied into a promoted `Object[]` survive the next minors.
 - Nothing asserts an interrupt raised during a GC stop is taken after release
   (`BytecodeFetchStageFormal.scala:268-270` checks only that it is not taken
   during it); `JopInterruptSim`, `ThreadAll`, `IntHandlerGcTest` are not in CI.
@@ -6203,6 +6312,33 @@ Guard: `BytecodeFetchStageTest`, `BytecodeFetchStageFormal` ("stall holds the
 branch target") and `StackCacheFlushTest` ("...keeps the operand"), in CI's
 `jop.pipeline.*` and `jop.formal.*` suites. `JopSmpStackLoopCacheSim` is in no CI job; it needs a
 `wukongSdrSmpSim 2` image.
+
+<a id="item-194"></a>
+
+### Item 194 — `System.arraycopy` treats a `long[]`/`double[]` element as one word
+
+**Found 2026-12-05** while fixing [item 182](#item-182).
+**Inferred from the code; not run.**
+
+`GC.newArray` (`GC.java:2633-2641`) gives a `long[]` (type 11) or `double[]`
+(type 7) two words per element (`size <<= 1`), and stores the length in the
+handle in ELEMENTS. `System.arraycopy` checks bounds against that element
+length, then copies `length` WORDS starting at word offsets `srcOffset` and
+`dstOffset`. For `arraycopy(a, i, b, j, n)` on longs it therefore copies the
+first half of the words it should, starting at element `i/2` (and, for an odd
+`i`, at the low word of one element), into the wrong slots of `b`. No bounds
+error is raised, and nothing in the result says the copy is wrong.
+
+The runtime itself does not call it on longs: `Arrays.copyOf(long[])` and
+`copyOfRange` loop element by element (`Arrays.java:2890`, `:3202`). Any
+application that `arraycopy`s a `long[]` or `double[]` gets the wrong data.
+DoAll and JvmTests have no such case.
+
+**Failing test first:** a JvmTests case that copies a `long[]` and a `double[]`
+(an odd offset, an overlapping move within one array, and a whole-array copy)
+and compares every element. The fix: read the type from the handle
+(`GC.OFF_TYPE`) and double the offsets and the length for types 7 and 11, inside
+the same per-chunk locking item 182 added.
 
 <a id="item-69"></a>
 

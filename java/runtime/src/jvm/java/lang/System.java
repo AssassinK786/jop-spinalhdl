@@ -5,6 +5,7 @@ import java.io.PrintStream;
 
 import com.jopdesign.io.JOPInputStream;
 import com.jopdesign.io.JOPOutputStream;
+import com.jopdesign.sys.GC;
 import com.jopdesign.sys.Native;
 import com.jopdesign.sys.Startup;
 
@@ -48,28 +49,58 @@ public class System {
 //		}
 		// TODO: should we check the object types?
 
-		// TODO: synchronized with GC
-//		synchronized (GC.getMutex()) {
-			int srcPtr = Native.rdMem(srcHandle);
-			int dstPtr = Native.rdMem(dstHandle);
+		// The length lives in the handle, and handles never move.
+		int srcLen = Native.rdMem(srcHandle + /*GC.*/OFF_MTAB_ALEN);
+		int dstLen = Native.rdMem(dstHandle + /*GC.*/OFF_MTAB_ALEN);
+		if ((srcOffset < 0) || (dstOffset < 0) || (length < 0) || (srcEnd > srcLen) || (dstEnd > dstLen))
+			throw new IndexOutOfBoundsException();
 
-			int srcLen = Native.rdMem(srcHandle + /*GC.*/OFF_MTAB_ALEN);
-			int dstLen = Native.rdMem(dstHandle + /*GC.*/OFF_MTAB_ALEN);
-			if ((srcOffset < 0) || (dstOffset < 0) || (length < 0) || (srcEnd > srcLen) || (dstEnd > dstLen))
-				throw new IndexOutOfBoundsException();
-
-			if (src == dst && srcOffset < dstOffset) {
-				for (int i = length - 1; i >= 0; --i) {
-					Native.wrMem(Native.rdMem(srcPtr + srcOffset + i), dstPtr + dstOffset + i);
+		// THE DATA DOES MOVE -- status item 182. A collection promotes or
+		// compacts arrays, and a core halts for one at any bytecode boundary
+		// (another core's collection, or another thread's after a preemption).
+		// Reading the data pointers once and copying across many bytecodes
+		// left the rest of the copy reading and writing the DEAD copy.
+		//
+		// So copy in chunks, each under GC.mutex with the pointers re-read:
+		// every collector runs holding the mutex, and holding it also keeps
+		// interrupts (so preemption) off on this core. Chunked so a long copy
+		// neither stalls other cores' allocations nor holds interrupts off for
+		// its whole length. Before GC.init there is no mutex and nothing runs
+		// concurrently.
+		Object mutex = GC.getMutex();
+		boolean backward = src == dst && srcOffset < dstOffset;
+		int done = 0;
+		while (done < length) {
+			int n = length - done;
+			if (n > COPY_CHUNK) n = COPY_CHUNK;
+			// Backward copies take chunks from the top down, so an overlapping
+			// move never reads an element it has already overwritten.
+			int from = backward ? length - done - n : done;
+			if (mutex != null) {
+				synchronized (mutex) {
+					copyChunk(srcHandle, srcOffset + from, dstHandle, dstOffset + from, n, backward);
 				}
 			} else {
-				for (int i = 0; i < length; i++) {
-					Native.wrMem(Native.rdMem(srcPtr + srcOffset + i), dstPtr + dstOffset + i);
-				}
+				copyChunk(srcHandle, srcOffset + from, dstHandle, dstOffset + from, n, backward);
 			}
-			// Invalidate array cache (A$): wrMem bypasses A$, so any
-			// cached entries for the destination array are now stale.
-			Native.invalidate();
-//		}
+			done += n;
+		}
+		// Invalidate array cache (A$): wrMem bypasses A$, so any
+		// cached entries for the destination array are now stale.
+		Native.invalidate();
+	}
+
+	/** Elements per locked chunk of an arraycopy (item 182). */
+	static final int COPY_CHUNK = 64;
+
+	/** Caller holds GC.mutex (or runs before GC.init): the data cannot move. */
+	private static void copyChunk(int srcHandle, int srcPos, int dstHandle, int dstPos, int n, boolean backward) {
+		int s = Native.rdMem(srcHandle) + srcPos;
+		int d = Native.rdMem(dstHandle) + dstPos;
+		if (backward) {
+			for (int i = n - 1; i >= 0; --i) Native.wrMem(Native.rdMem(s + i), d + i);
+		} else {
+			for (int i = 0; i < n; i++) Native.wrMem(Native.rdMem(s + i), d + i);
+		}
 	}
 }

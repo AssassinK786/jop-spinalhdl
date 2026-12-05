@@ -860,8 +860,10 @@ jobs:
           make -C java runtime
           make -C java/apps/Small APP_NAME=CardMarkTest APP_PKG=test
           make -C java/apps/Small APP_NAME=SmpMajorStop APP_PKG=test
+          make -C java/apps/Small APP_NAME=SmpArrayCopy APP_PKG=test
           ls -l build/ep4cgx150Serial/java/apps/Small/CardMarkTest.jop \
-                build/ep4cgx150Serial/java/apps/Small/SmpMajorStop.jop
+                build/ep4cgx150Serial/java/apps/Small/SmpMajorStop.jop \
+                build/ep4cgx150Serial/java/apps/Small/SmpArrayCopy.jop
 
       # CardTableTest needs no .jop and takes seconds. It covers marking,
       # tenure-window gating, the RMW forwarding path, and -- since item 131 --
@@ -977,6 +979,23 @@ jobs:
             exit 1
           fi
           grep -E 'PROBE|SmpMajorStop:' majorstop.log
+
+      # Does System.arraycopy survive a collection that moves its arrays?
+      # (status item 182.) It read the data pointers once and copied across
+      # many bytecode boundaries, so a minor GC on another core left the rest
+      # of the copy in the dead nursery copy. RED on that runtime: 2 wrong
+      # elements in 3 copies a minor overlapped. ~2.7M simulated cycles.
+      - name: arraycopy across a collection
+        run: sbt "Test/runMain jop.system.JopSmpArrayCopySim" 2>&1 | tee arraycopy.log
+
+      - name: Check arraycopy result
+        run: |
+          if ! grep -q 'PASS: every arraycopy element right' arraycopy.log; then
+            echo "::error::JopSmpArrayCopySim: an arraycopy lost or misread elements across a collection, or did not finish"
+            grep -E 'FAIL:|SmpArrayCopy:|SMPARRAYCOPY' arraycopy.log || tail -40 arraycopy.log
+            exit 1
+          fi
+          grep -E 'SmpArrayCopy:' arraycopy.log
 
       - name: Upload failure diagnostics
         if: failure()
