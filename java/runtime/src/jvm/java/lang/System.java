@@ -55,6 +55,22 @@ public class System {
 		if ((srcOffset < 0) || (dstOffset < 0) || (length < 0) || (srcEnd > srcLen) || (dstEnd > dstLen))
 			throw new IndexOutOfBoundsException();
 
+		// A long[] or double[] element is TWO words (GC.newArray), but the
+		// handle's length, and so the bounds above, count elements. Everything
+		// below works in WORDS: scale the offsets and the length -- status item
+		// 194; it used to copy half the words from the wrong place.
+		// Both handles must say so. A string constant's char[] handle
+		// (JOPizer's StringInfo) has its first character where OFF_TYPE is, so
+		// one handle alone could read as 7 or 11; a legal long/double copy has
+		// the same type at both ends.
+		int srcType = Native.rdMem(srcHandle + GC.OFF_TYPE);
+		if (srcType == Native.rdMem(dstHandle + GC.OFF_TYPE)
+				&& (srcType == T_LONG || srcType == T_DOUBLE)) {
+			srcOffset <<= 1;
+			dstOffset <<= 1;
+			length <<= 1;
+		}
+
 		// THE DATA DOES MOVE -- status item 182. A collection promotes or
 		// compacts arrays, and a core halts for one at any bytecode boundary
 		// (another core's collection, or another thread's after a preemption).
@@ -70,6 +86,8 @@ public class System {
 		Object mutex = GC.getMutex();
 		boolean backward = src == dst && srcOffset < dstOffset;
 		int done = 0;
+		// In words: an even length and an even COPY_CHUNK put every chunk
+		// boundary, either direction, between two elements, not inside one.
 		while (done < length) {
 			int n = length - done;
 			if (n > COPY_CHUNK) n = COPY_CHUNK;
@@ -90,10 +108,14 @@ public class System {
 		Native.invalidate();
 	}
 
-	/** Elements per locked chunk of an arraycopy (item 182). */
+	/** Words per locked chunk of an arraycopy (item 182); even (item 194). */
 	static final int COPY_CHUNK = 64;
 
-	/** Caller holds GC.mutex (or runs before GC.init): the data cannot move. */
+	/** `newarray` atype codes, stored as the handle's OFF_TYPE (item 194). */
+	private static final int T_DOUBLE = 7;
+	private static final int T_LONG = 11;
+
+	/** Caller holds GC.mutex (or runs before GC.init): the data cannot move. Positions and n in words. */
 	private static void copyChunk(int srcHandle, int srcPos, int dstHandle, int dstPos, int n, boolean backward) {
 		int s = Native.rdMem(srcHandle) + srcPos;
 		int d = Native.rdMem(dstHandle) + dstPos;
