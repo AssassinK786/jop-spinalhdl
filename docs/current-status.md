@@ -6313,6 +6313,11 @@ branch target") and `StackCacheFlushTest` ("...keeps the operand"), in CI's
 `jop.pipeline.*` and `jop.formal.*` suites. `JopSmpStackLoopCacheSim` is in no CI job; it needs a
 `wukongSdrSmpSim 2` image.
 
+2026-12-06: "stall holds the branch target" took 14m01s at BMC 8 on CI's runner
+against the 900 s per-property wall, and the next scheduled run timed out at
+step 7. It now runs on a 256-byte bytecode RAM (`jpcWidth` 8) in place of
+2 KB: 6.5 s locally, and still red in 2 s with the hold removed.
+
 <a id="item-194"></a>
 
 ### Item 194 — `System.arraycopy` treats a `long[]`/`double[]` element as one word

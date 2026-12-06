@@ -157,11 +157,16 @@ class BytecodeFetchStageFormal extends SpinalFormalFunSuite {
   // DEPTH 8, not 4: at 4 it passed WITHOUT the fix (seen 2026-12-04) -- the
   // RAM byte under the read must first be made to differ, which takes a write
   // through jbcWrEn and the read latency. Red at 8 without the hold.
+  //
+  // ON A 256-BYTE RAM (jpcWidth 8, the least `branchOffset` allows), not the
+  // default 2 KB: at 2 KB depth 8 took 14m01s on CI against the 900 s wall and
+  // timed out on the next run (2026-12-06). The hold does not depend on the
+  // RAM's size; the solver's work does.
   test("stall holds the branch target") {
     formalConfig
       .withBMC(8)
       .doVerify(new Component {
-        val dut = FormalDut(BytecodeFetchStage())
+        val dut = FormalDut(BytecodeFetchStage(BytecodeFetchConfig(jpcWidth = 8)))
         assumeInitial(ClockDomain.current.isResetActive)
         setupAllInputs(dut)
         val jmpAddr = dut.jmp_addr.pull()
