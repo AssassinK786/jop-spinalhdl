@@ -33,6 +33,20 @@ object SimVerdict {
     }
   }
 
+  /** A suite whose overflow must END the program, on a core with no stack
+    * cache (item 185: there is no room to recover, so the overflow is reported
+    * uncaught): it announces itself, prints no failure, and the report is
+    * exactly a StackOverflowError -- not another exception, not silence, and
+    * not the suite running on past the overflow (item 197). */
+  def fatalStackOverflow(out: String): Either[String, String] = {
+    val fails = """(?i)(?<![A-Za-z])fail(?:ed|ure|s)?(?![A-Za-z])""".r.findAllIn(out).size
+    if (announced(out).isEmpty) Left("the suite never announced its test count")
+    else if (fails > 0) Left(s"$fails fail -- the program ran on past the overflow")
+    else if (!out.contains("Uncaught exception: StackOverflowError"))
+      Left("no StackOverflowError reported")
+    else Right("StackOverflowError reported, program ended")
+  }
+
   /** The test count a suite announces before it starts, once it has: a line
     * `<Name>: N tests`, hw_verify.py's ANNOUNCE_RE exactly, so DoAll and
     * DeepAll both count. */

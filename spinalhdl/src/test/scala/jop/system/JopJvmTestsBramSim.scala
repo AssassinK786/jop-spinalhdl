@@ -19,9 +19,9 @@ object JopJvmTestsBramSim extends App {
   // usable stack words against ~250 needed). It HUNG until spOv was wired to
   // EXC_SPOV (item 133); now the overflow is reported uncaught and the program
   // ends, as every overflow does without a stack cache (item 185).
+  val appName = if (args.length > 1) args(1) else "DoAll"
   val jopFilePath = jop.utils.SimApp.jop(
-    if (args.length > 0) args(0) else "JvmTests",
-    if (args.length > 1) args(1) else "DoAll")
+    if (args.length > 0) args(0) else "JvmTests", appName)
   val romFilePath = MicrocodePaths.simulationRom
   val ramFilePath = MicrocodePaths.simulationRam
   val logFilePath = "build/sim-logs/jvmtests_bram_simulation.log"
@@ -105,7 +105,9 @@ object JopJvmTestsBramSim extends App {
 
       // DoAll's verdict, by its own count (items 176, 177). This printed the
       // suite and exited 0 whatever it said.
-      SimVerdict.doAll(uartOutput.toString) match {
+      // SpOvWrap's overflow ends the program by design (items 185, 197).
+      val verdict = if (appName == "SpOvWrap") SimVerdict.fatalStackOverflow _ else SimVerdict.doAll _
+      verdict(uartOutput.toString) match {
         case Right(what) => println(s"PASS: $what")
         case Left(why) =>
           println(s"FAIL: $why")

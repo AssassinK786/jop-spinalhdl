@@ -40,76 +40,77 @@ correctness defects, then capability gaps, then performance. A broken capability
 nothing depends on ranks below a measurement that could mislead someone.
 
 1. **[#178](#item-178)** — The JOP cluster carrier (four i9+ on one board, linked by a mesh) is not made yet: one bitstream serves all four sockets, taking its straps and its UART pins from the PCB's tables, and builds clean in Vivado; the PCB netlist matches pin plan v2, and in the layout each link's lines match in length to 1.1 mm. XDC fixes go back to its designer, and bank VCCO, the speed grade, the ETH1 LED pins, the Ethernet pairs' impedance and what the modules' flash holds stay open. Ranked here because the plan has to settle before the board is made
-2. **[#195](#item-195)** — On a stack-cache core an AR-addressed stack access (`Native.rdIntMem`/`wrIntMem`) past the spill region raises `spOv`, but the program then HANGS instead of throwing StackOverflowError -- seen in simulation with no overflow before it; found closing 185
-3. **[#189](#item-189)** — JopSim does not model the board: every exception becomes IllegalMonitorStateException (wrong handler slot since February), DoAll fails at test 5, classic GC only, wall-clock µs, reversed priority, no locking. The counts behind items 179, 54 and 55 measure the classic collector
-4. **[#187](#item-187)** — The µs counter truncates a non-integer MHz clock: 0.74 % fast on the 6-core DDR3 profile; the prescaler overflows above 256 MHz unchecked
-5. **[#188](#item-188)** — Timer and interrupt edges: a deadline already past waits ~72 min (`startMission` can write one), SWINT numbers alias onto the scheduler, a spurious interrupt 0, and a request in its ack cycle is lost
-6. **[#196](#item-196)** — Interrupts turned off by hand come back on at the next caught exception, `synchronized` exit or allocation: `monitorexit` forces `IO_INT_ENA = 1` at lock count 0, and `intEna` cannot be read back to restore it. A design decision: a readable enable bit, or saving the state in `monitorenter`
-7. **[#119](#item-119)** — The object handle layout is re-expressed in ~25 places across four languages, and the RTL's only use of it has no test, no formal property and no elaboration check
-8. **[#138](#item-138)** — The class-struct layout is restated in four languages and header word 1 has no name: `JVMHelp.java:313,322` read it as `rdMem(p+1)`, and nothing ties `CLS_HEAD` to what JOPizer emits. Nothing is broken today; a header reorder would leave a board with no output at all
-9. **[#191](#item-191)** — The microcode toolchain fails silently: unknown mnemonics dropped, missing special labels become address 0, duplicate labels undetected, outputs written before failing, the disassembler drifted. No live defect
-10. **[#192](#item-192)** — Constants restated across languages with nothing tying them (GC, card and exception sub-addresses, exception codes, `sthw` op numbers), and the coverage the B10-B16 round found missing (Ihlu lacks CmpSync's halt properties; stores across a minor GC other than `putfield`; an interrupt after a GC stop)
-11. **[#121](#item-121)** — Absent devices all resolve to 0x80 and the `HAS_*` flags meant to guard them are read by nothing
-12. **[#122](#item-122)** — `JopCore` and `ConstGenerator` run the I/O allocator over different device sets
-13. **[#124](#item-124)** — On Altera the microcode comes from the `.mif`, one call site decides which variant, and the summary omits it
-14. **[#125](#item-125)** — `run_bench` hardcodes the baud per board, uses port paths, and can drive the wrong board
-15. **[#126](#item-126)** — The baud derivation is never exercised by its own guard: `check-console-baud.sh` passes `BAUD=` explicitly, so `console.mk`'s grep/awk never runs against a real summary
-16. **[#113](#item-113)** — `cold-check` covers 3 boards of 12, and the primary board is not one of them
-17. **[#112](#item-112)** — `ConstraintDriftTest` covers 2 presets of 46 — the strongest check in the tree, at 4 % coverage
-18. **[#82](#item-82)** — Flash boot has been unbuildable since 2026-03-13; a hardware-verified capability deleted as collateral
-19. **[#84](#item-84)** — No MAX1000 configuration fits the 10M08 — single-core overflows it by a third
-20. **[#73](#item-73)** — `ep4cgx150DbVgaDma` misses timing by −1.011 ns
-21. **[#168](#item-168)** — `xc7a100tDbEth` closes timing by luck: -0.058 ns on 10-12, +0.007 ns on the 10-28 rebuild, the same core fetch path with the same directives, so any rebuild can miss again
-22. **[#170](#item-170)** — The XC7A100T on the DB_FPGA V5 loses received frames at 1 Gb/s whenever the data toggles -- 28 of 400 random frames, 0 of 400 alternating -- and each loss blacks the receiver out for seconds; TCP fails there. MII at 100 Mb/s (`xc7a100tDbMii`) passes every check, DoAll 68/68. Open: bounding a frame in the MAC so one glitch costs one frame, and a changed TCP echo at 1 Gb/s that passed the stack's checksum
-23. **[#179](#item-179)** — A method call and its return cost ~130 cycles — about half of Kfl's cycles, a third of UdpIp's, over a quarter of Lift's — and `idle/direct` is mostly their memory reads. The largest performance lever, and it keeps predictability: on-chip method tables, a hardware call sequencer, inlining at link time ([analysis](analysis/performance-outlook.md))
-24. **[#54](#item-54)** — Statics are Kfl's largest stall category (41 %) and no cache touches them. Counted 2026-11-11: the whole region is 1.6-2.3 KB in every image, so one block RAM holds it, worth about 16 % of Kfl's cycles; the SMP design is what is left
-25. **[#55](#item-55)** — The core stalls on writes whose result it never uses — about 3.5-5 % of cycles, not the `idle/direct` share first blamed on it, which is reads ([179](#item-179)). Needs read-after-write forwarding and an SMP story
-26. **[#64](#item-64)** — `GcStressTest`'s free memory falls **~0.40 bytes/round** on all seven boards measured and never recovers at a minor collection. Since 2026-09-11 the lead is the METRIC, not a leak: `GC.freeMemory()` measures the current semispace gap, which only a flip restores, and the one board that visibly collects shows a flat high-water mark. Two leak candidates are already ruled out: [item 131](#item-131)'s dropped card marks and [item 141](#item-141)'s stray barrier writes
-27. **[#167](#item-167)** — REGRESSION: the A-E115FB's minor-GC copy phase is **13.5 % slower** than in August (12.825 ms against 11.300; worst pause 14.96 ms, still inside the 20 ms target). Cause not isolated: settle it with a control build at the August commit, not by reasoning
-28. **[#4](#item-4)** — Copy phase — 79-82% of the minor pause and the dominant remaining term
-29. **[#39](#item-39)** — The L2 hit path is serial — 3 cycles per hit, 58-61 % of the DRAM access interval. **[50](#item-50) raises the priority of this**: bytecode fill is a sequential burst and improved only 3 % with a 32 KB L2 in front of DDR3, which is what a 3-cycle hit would predict
-30. **[#44](#item-44)** — The compute floor C is per-configuration; re-measure it before trusting any per-operation cost
-31. **[#45](#item-45)** — ONE unidentified register is read before it is written; the other ~401 look benign
-32. **[#32](#item-32)** — UART corruption on seed 871203250 — no longer reachable, pin removed; cause never found
-33. **[#5](#item-5)** — The BMB arbiter sets the clock ceiling — FREQUENCY, not core count
-34. **[#31](#item-31)** — The BMB arbiter caps TIMING CLOSURE on both FPGA families (not throughput — see 2026-08-18 note)
-35. **[#41](#item-41)** — No 8-core DRAM build closes timing, MSHRs or not, and on DDR2 the 4-core misses too: -3.231 / -5.189 ns at 4 / 8 cores, about 2 ns worse than in August
-36. **[#70](#item-70)** — The UART baud is stated three times; console.mk now refuses an unknown one, but the i5 still hardcodes its own
-37. **[#67](#item-67)** — `ep4cgx150DbFull` has `useStackCache` off. Its gate, item 14, closed 2026-10-13 — the stack cache is hardware-validated ([item 133](#item-133)) — so turning it on is now a measurement to make
-38. **[#75](#item-75)** — `ep4cgx150HwMath` is a byte-identical duplicate of `ep4cgx150Serial`
-39. **[#104](#item-104)** — The generators restate board facts as literals: one board's PLL shape, a device-wide I/O standard, a clock port spelled three ways
-40. **[#105](#item-105)** — Assembly navigation uses `boards.head` where it means `fpgaBoard`; safe only because every composite lists the core board first
-41. **[#106](#item-106)** — The device map is keyed by raw strings in three places — the surviving family of the `"eth"`/`"ethernet"` bug
-42. **[#107](#item-107)** — `alchitry-au`'s `bitstream` has no prerequisite on `project` — racy under `make -j`
-43. **[#102](#item-102)** — Every preset's generate step depends on `HelloWorld.jop` (`quartus.mk:101`, `vivado.mk:117`), so rebuilding it forces a 30-60 minute refit of serial-boot bitstreams that never contain it. The fix is to ask the generator whether a preset embeds an app
-44. **[#3](#item-3)** — Sixteen presets still run classic GC. Safe but slow
-45. **[#53](#item-53)** — 4-core Wukong takes `15/6` + `double:java` (64 blocks, DoAll 66/66, 68.5 % LUT). **The preset still does not build at defaults** — threshold needs the 8/12-core data
-46. **[#52](#item-52)** — The Java tools hold hand-copied duplicates of the hardware config. Generate them from the preset instead
-47. **[#17](#item-17)** — `needs*Compute` predicates understate compute-unit reachability
-48. **[#18](#item-18)** — Software/microcode fallback coverage is uneven — 18 of 32 configurables
-49. **[#19](#item-19)** — Write the missing `_sw` microcode handlers
-50. **[#20](#item-20)** — Decide whether the double group gets microcode at all
-51. **[#27](#item-27)** — The `aastore` type check's cost was never measured
-52. **[#12](#item-12)** — `LongComputeUnitConfig` has no enable flag for its base 64-bit ALU
-53. **[#7](#item-7)** — Root-scan floor: 2.2 / 4.7 / 8.5 ms across SDR / DDR3 / DDR2
-54. **[#8](#item-8)** — XC7A100T timing margin is +0.001 ns — one bad run in seven
-55. **[#40](#item-40)** — A leaner MSHR entry — each holds a full cache line of write data a read miss never uses
-56. **[#42](#item-42)** — Secondary-hit merging is not implemented — a request to a line being filled replays
-57. **[#21](#item-21)** — Colorlight i5 is EBR-bound in BRAM-only builds, not logic-bound
-58. **[#11](#item-11)** — Application benchmark exists (`java/apps/JbeBench`) — remaining questions it should answer
-59. **[#13](#item-13)** — `java/apps/Small` `make clean` deletes `HelloWorld.jop`
-60. **[#56](#item-56)** — WBNI: derive the hardware config from the application. **JOPizer static profile DONE**; the remaining bulk is a measurement FRAMEWORK (preferably Java) across the hardware set
-61. **[#117](#item-117)** — Nothing prevents an eighth preset that no flow selects
-62. **[#115](#item-115)** — Every simulation reports `Elaboration failed (2 errors)` and then succeeds; pre-existing, deterministic, unexplained
-63. **[#63](#item-63)** — One unexplained Wukong SDR startup crash in six runs; not reproduced, cause unknown
-64. **[#142](#item-142)** — The linked image's `<clinit>` ORDER is decided by hash iteration order in `OldClinitOrder.findOrder()`; any classpath change reshuffles it, and correctness then rests on a dependency analysis that misses `invokeinterface`
-65. **[#143](#item-143)** — `setsid` + process-group kill leaks the downloader holding the serial port; the leftover reader then looks exactly like dead hardware
-66. **[#149](#item-149)** — Nine Vivado targets read TRACKED constraints, including the DB V5 flagship; item 57 claimed the opposite and the constraint guard reaches only 7 of 12 boards
-67. **[#150](#item-150)** — Four test apps and `JopIhluGcBramSim` are executed by nothing, and items 2, 23, 24 and 26 cite them as evidence
-68. **[#153](#item-153)** — The Alchitry Au V2's tracked XDC contains no `create_clock`, so its top-level `clk` may be entirely unconstrained; the clk_wiz IP constrains only its own `clk_in` boundary. Any reported timing on that board is suspect until checked
-69. **[#159](#item-159)** — The generated Wukong SDR XDC declares no asynchronous clock groups, so every core-to-`sys_clk` crossing is timed; the single-core SDR flows get away with it only because the MMCM happens to give exactly 2x the input clock. Fixed for the SMP flow, latent for the rest
-70. **[#155](#item-155)** — `current-status.md` is past **11,000 lines** (2026-10-13), from the 4,828 item 116 left, and many sections exceed the 100-line split threshold in-file. The consistency guards hold; nothing guards SIZE
-71. **[#163](#item-163)** — OPTIONAL: restructure the stack cache's same-cycle rotation decisions (victim selection, the SP-mux decision, the spill-region check) so every cached build gets real timing margin instead of ~0.1 ns. Three steps that only pay together; measured, not done
+2. **[#197](#item-197)** — Without a stack cache, ONE call to a method with 18+ locals made with SP just under the limit wraps the 8-bit SP into the microcode scratch (0-63): no StackOverflowError, the program hangs. The 16-word margin is smaller than one invoke's 31-word jump. Red test `jvm.SpOvWrap`
+3. **[#195](#item-195)** — On a stack-cache core an AR-addressed stack access (`Native.rdIntMem`/`wrIntMem`) past the spill region raises `spOv`, but the program then HANGS instead of throwing StackOverflowError -- seen in simulation with no overflow before it; found closing 185
+4. **[#189](#item-189)** — JopSim does not model the board: every exception becomes IllegalMonitorStateException (wrong handler slot since February), DoAll fails at test 5, classic GC only, wall-clock µs, reversed priority, no locking. The counts behind items 179, 54 and 55 measure the classic collector
+5. **[#187](#item-187)** — The µs counter truncates a non-integer MHz clock: 0.74 % fast on the 6-core DDR3 profile; the prescaler overflows above 256 MHz unchecked
+6. **[#188](#item-188)** — Timer and interrupt edges: a deadline already past waits ~72 min (`startMission` can write one), SWINT numbers alias onto the scheduler, a spurious interrupt 0, and a request in its ack cycle is lost
+7. **[#196](#item-196)** — Interrupts turned off by hand come back on at the next caught exception, `synchronized` exit or allocation: `monitorexit` forces `IO_INT_ENA = 1` at lock count 0, and `intEna` cannot be read back to restore it. A design decision: a readable enable bit, or saving the state in `monitorenter`
+8. **[#119](#item-119)** — The object handle layout is re-expressed in ~25 places across four languages, and the RTL's only use of it has no test, no formal property and no elaboration check
+9. **[#138](#item-138)** — The class-struct layout is restated in four languages and header word 1 has no name: `JVMHelp.java:313,322` read it as `rdMem(p+1)`, and nothing ties `CLS_HEAD` to what JOPizer emits. Nothing is broken today; a header reorder would leave a board with no output at all
+10. **[#191](#item-191)** — The microcode toolchain fails silently: unknown mnemonics dropped, missing special labels become address 0, duplicate labels undetected, outputs written before failing, the disassembler drifted. No live defect
+11. **[#192](#item-192)** — Constants restated across languages with nothing tying them (GC, card and exception sub-addresses, exception codes, `sthw` op numbers), and the coverage the B10-B16 round found missing (Ihlu lacks CmpSync's halt properties; stores across a minor GC other than `putfield`; an interrupt after a GC stop)
+12. **[#121](#item-121)** — Absent devices all resolve to 0x80 and the `HAS_*` flags meant to guard them are read by nothing
+13. **[#122](#item-122)** — `JopCore` and `ConstGenerator` run the I/O allocator over different device sets
+14. **[#124](#item-124)** — On Altera the microcode comes from the `.mif`, one call site decides which variant, and the summary omits it
+15. **[#125](#item-125)** — `run_bench` hardcodes the baud per board, uses port paths, and can drive the wrong board
+16. **[#126](#item-126)** — The baud derivation is never exercised by its own guard: `check-console-baud.sh` passes `BAUD=` explicitly, so `console.mk`'s grep/awk never runs against a real summary
+17. **[#113](#item-113)** — `cold-check` covers 3 boards of 12, and the primary board is not one of them
+18. **[#112](#item-112)** — `ConstraintDriftTest` covers 2 presets of 46 — the strongest check in the tree, at 4 % coverage
+19. **[#82](#item-82)** — Flash boot has been unbuildable since 2026-03-13; a hardware-verified capability deleted as collateral
+20. **[#84](#item-84)** — No MAX1000 configuration fits the 10M08 — single-core overflows it by a third
+21. **[#73](#item-73)** — `ep4cgx150DbVgaDma` misses timing by −1.011 ns
+22. **[#168](#item-168)** — `xc7a100tDbEth` closes timing by luck: -0.058 ns on 10-12, +0.007 ns on the 10-28 rebuild, the same core fetch path with the same directives, so any rebuild can miss again
+23. **[#170](#item-170)** — The XC7A100T on the DB_FPGA V5 loses received frames at 1 Gb/s whenever the data toggles -- 28 of 400 random frames, 0 of 400 alternating -- and each loss blacks the receiver out for seconds; TCP fails there. MII at 100 Mb/s (`xc7a100tDbMii`) passes every check, DoAll 68/68. Open: bounding a frame in the MAC so one glitch costs one frame, and a changed TCP echo at 1 Gb/s that passed the stack's checksum
+24. **[#179](#item-179)** — A method call and its return cost ~130 cycles — about half of Kfl's cycles, a third of UdpIp's, over a quarter of Lift's — and `idle/direct` is mostly their memory reads. The largest performance lever, and it keeps predictability: on-chip method tables, a hardware call sequencer, inlining at link time ([analysis](analysis/performance-outlook.md))
+25. **[#54](#item-54)** — Statics are Kfl's largest stall category (41 %) and no cache touches them. Counted 2026-11-11: the whole region is 1.6-2.3 KB in every image, so one block RAM holds it, worth about 16 % of Kfl's cycles; the SMP design is what is left
+26. **[#55](#item-55)** — The core stalls on writes whose result it never uses — about 3.5-5 % of cycles, not the `idle/direct` share first blamed on it, which is reads ([179](#item-179)). Needs read-after-write forwarding and an SMP story
+27. **[#64](#item-64)** — `GcStressTest`'s free memory falls **~0.40 bytes/round** on all seven boards measured and never recovers at a minor collection. Since 2026-09-11 the lead is the METRIC, not a leak: `GC.freeMemory()` measures the current semispace gap, which only a flip restores, and the one board that visibly collects shows a flat high-water mark. Two leak candidates are already ruled out: [item 131](#item-131)'s dropped card marks and [item 141](#item-141)'s stray barrier writes
+28. **[#167](#item-167)** — REGRESSION: the A-E115FB's minor-GC copy phase is **13.5 % slower** than in August (12.825 ms against 11.300; worst pause 14.96 ms, still inside the 20 ms target). Cause not isolated: settle it with a control build at the August commit, not by reasoning
+29. **[#4](#item-4)** — Copy phase — 79-82% of the minor pause and the dominant remaining term
+30. **[#39](#item-39)** — The L2 hit path is serial — 3 cycles per hit, 58-61 % of the DRAM access interval. **[50](#item-50) raises the priority of this**: bytecode fill is a sequential burst and improved only 3 % with a 32 KB L2 in front of DDR3, which is what a 3-cycle hit would predict
+31. **[#44](#item-44)** — The compute floor C is per-configuration; re-measure it before trusting any per-operation cost
+32. **[#45](#item-45)** — ONE unidentified register is read before it is written; the other ~401 look benign
+33. **[#32](#item-32)** — UART corruption on seed 871203250 — no longer reachable, pin removed; cause never found
+34. **[#5](#item-5)** — The BMB arbiter sets the clock ceiling — FREQUENCY, not core count
+35. **[#31](#item-31)** — The BMB arbiter caps TIMING CLOSURE on both FPGA families (not throughput — see 2026-08-18 note)
+36. **[#41](#item-41)** — No 8-core DRAM build closes timing, MSHRs or not, and on DDR2 the 4-core misses too: -3.231 / -5.189 ns at 4 / 8 cores, about 2 ns worse than in August
+37. **[#70](#item-70)** — The UART baud is stated three times; console.mk now refuses an unknown one, but the i5 still hardcodes its own
+38. **[#67](#item-67)** — `ep4cgx150DbFull` has `useStackCache` off. Its gate, item 14, closed 2026-10-13 — the stack cache is hardware-validated ([item 133](#item-133)) — so turning it on is now a measurement to make
+39. **[#75](#item-75)** — `ep4cgx150HwMath` is a byte-identical duplicate of `ep4cgx150Serial`
+40. **[#104](#item-104)** — The generators restate board facts as literals: one board's PLL shape, a device-wide I/O standard, a clock port spelled three ways
+41. **[#105](#item-105)** — Assembly navigation uses `boards.head` where it means `fpgaBoard`; safe only because every composite lists the core board first
+42. **[#106](#item-106)** — The device map is keyed by raw strings in three places — the surviving family of the `"eth"`/`"ethernet"` bug
+43. **[#107](#item-107)** — `alchitry-au`'s `bitstream` has no prerequisite on `project` — racy under `make -j`
+44. **[#102](#item-102)** — Every preset's generate step depends on `HelloWorld.jop` (`quartus.mk:101`, `vivado.mk:117`), so rebuilding it forces a 30-60 minute refit of serial-boot bitstreams that never contain it. The fix is to ask the generator whether a preset embeds an app
+45. **[#3](#item-3)** — Sixteen presets still run classic GC. Safe but slow
+46. **[#53](#item-53)** — 4-core Wukong takes `15/6` + `double:java` (64 blocks, DoAll 66/66, 68.5 % LUT). **The preset still does not build at defaults** — threshold needs the 8/12-core data
+47. **[#52](#item-52)** — The Java tools hold hand-copied duplicates of the hardware config. Generate them from the preset instead
+48. **[#17](#item-17)** — `needs*Compute` predicates understate compute-unit reachability
+49. **[#18](#item-18)** — Software/microcode fallback coverage is uneven — 18 of 32 configurables
+50. **[#19](#item-19)** — Write the missing `_sw` microcode handlers
+51. **[#20](#item-20)** — Decide whether the double group gets microcode at all
+52. **[#27](#item-27)** — The `aastore` type check's cost was never measured
+53. **[#12](#item-12)** — `LongComputeUnitConfig` has no enable flag for its base 64-bit ALU
+54. **[#7](#item-7)** — Root-scan floor: 2.2 / 4.7 / 8.5 ms across SDR / DDR3 / DDR2
+55. **[#8](#item-8)** — XC7A100T timing margin is +0.001 ns — one bad run in seven
+56. **[#40](#item-40)** — A leaner MSHR entry — each holds a full cache line of write data a read miss never uses
+57. **[#42](#item-42)** — Secondary-hit merging is not implemented — a request to a line being filled replays
+58. **[#21](#item-21)** — Colorlight i5 is EBR-bound in BRAM-only builds, not logic-bound
+59. **[#11](#item-11)** — Application benchmark exists (`java/apps/JbeBench`) — remaining questions it should answer
+60. **[#13](#item-13)** — `java/apps/Small` `make clean` deletes `HelloWorld.jop`
+61. **[#56](#item-56)** — WBNI: derive the hardware config from the application. **JOPizer static profile DONE**; the remaining bulk is a measurement FRAMEWORK (preferably Java) across the hardware set
+62. **[#117](#item-117)** — Nothing prevents an eighth preset that no flow selects
+63. **[#115](#item-115)** — Every simulation reports `Elaboration failed (2 errors)` and then succeeds; pre-existing, deterministic, unexplained
+64. **[#63](#item-63)** — One unexplained Wukong SDR startup crash in six runs; not reproduced, cause unknown
+65. **[#142](#item-142)** — The linked image's `<clinit>` ORDER is decided by hash iteration order in `OldClinitOrder.findOrder()`; any classpath change reshuffles it, and correctness then rests on a dependency analysis that misses `invokeinterface`
+66. **[#143](#item-143)** — `setsid` + process-group kill leaks the downloader holding the serial port; the leftover reader then looks exactly like dead hardware
+67. **[#149](#item-149)** — Nine Vivado targets read TRACKED constraints, including the DB V5 flagship; item 57 claimed the opposite and the constraint guard reaches only 7 of 12 boards
+68. **[#150](#item-150)** — Four test apps and `JopIhluGcBramSim` are executed by nothing, and items 2, 23, 24 and 26 cite them as evidence
+69. **[#153](#item-153)** — The Alchitry Au V2's tracked XDC contains no `create_clock`, so its top-level `clk` may be entirely unconstrained; the clk_wiz IP constrains only its own `clk_in` boundary. Any reported timing on that board is suspect until checked
+70. **[#159](#item-159)** — The generated Wukong SDR XDC declares no asynchronous clock groups, so every core-to-`sys_clk` crossing is timed; the single-core SDR flows get away with it only because the MMCM happens to give exactly 2x the input clock. Fixed for the SMP flow, latent for the rest
+71. **[#155](#item-155)** — `current-status.md` is past **11,000 lines** (2026-10-13), from the 4,828 item 116 left, and many sections exceed the 100-line split threshold in-file. The consistency guards hold; nothing guards SIZE
+72. **[#163](#item-163)** — OPTIONAL: restructure the stack cache's same-cycle rotation decisions (victim selection, the SP-mux decision, the spill-region check) so every cached build gets real timing margin instead of ~0.1 ns. Three steps that only pay together; measured, not done
 
 ## 2. All items — summary
 
@@ -220,6 +221,7 @@ Exactly the items in [§1](#1-outstanding-now--in-priority-order), sorted by ID.
 - **[192](#item-192)** — facts restated across languages with nothing tying the copies, and the coverage the round found missing
 - **[195](#item-195)** — a stack access past the spill region raises spOv, then the program hangs instead of throwing
 - **[196](#item-196)** — interrupts disabled by hand come back on at the next caught exception, synchronized exit or allocation
+- **[197](#item-197)** — without a stack cache, one large frame near the limit wraps SP into the microcode scratch: no StackOverflowError, a hang
 
 ### Closed
 
@@ -6759,6 +6761,44 @@ restoring it instead of forcing 1. **Failing test first:** `JopExcIntSim`'s
 `off` cases, judged: interrupts off by hand, then a caught exception, a
 `synchronized` block and an allocation, each followed by a software interrupt
 that must NOT be taken.
+
+<a id="item-197"></a>
+
+### Item 197 — Without a stack cache, one large frame near the limit wraps SP into the microcode scratch: no StackOverflowError, a hang
+
+**Found 2026-12-06** answering "can we keep 16 slots reserved and have 176
+usable". **Red in simulation** (`JopJvmTestsBramSim`, `ep4cgx150Serial`
+image).
+
+The non-cache stack is one 256-word RAM with an 8-bit SP; `spOv` is the level
+`sp >= stackOverflowThreshold` = 239, leaving 16 words. But the invoke
+microcode (`jvm_call.inc`) moves SP up by the callee's `varcnt` (locals minus
+args, a 5-bit field: up to 31) in ONE `stsp`, then pushes the 5-word frame. A
+call made with SP at 225-238 into a method with enough locals lands SP past 255,
+which wraps to the bottom of the RAM -- microcode variables 0-31 and constants
+32-63. SP never reads >= 239, so no overflow is raised, and the frame and the
+callee's locals are written over the microcode's scratch.
+
+| `jvm.SpOvWrap`: climb to SP >= 227 with small frames, then call | result |
+|---|---|
+| a method with 31 locals (the test) | `BigFrameOverflow`, then nothing for 60M cycles: **FAIL: no StackOverflowError reported** |
+| control: the same climb, a method with 8 locals | `Uncaught exception: StackOverflowError` at 0.86M cycles: PASS |
+
+Only the wrap differs. Operand-stack growth moves SP one word at a time and
+always crosses 239 visibly; only the `stsp` jump can skip the 239-255 window.
+
+**Who is hit:** every core with no stack cache (multi-core DDR3, DDR2, SDR
+boards without `useStackCache`) running ordinary Java that recurses near the
+limit into a method with 18+ locals. A deeper RAM (`ramWidth = 9`) moves the
+window, not the hole: the same jump wraps at 511.
+
+**What a fix needs** (none chosen): a margin of at least 31 + 5 + a few (~40
+words, so ~152 usable of 192), or the overflow compare made on the
+un-truncated value `stsp` writes (the 32-bit TOS) plus a write guard so the
+wrapped frame never reaches scratch, or `ramWidth = 9` with the larger margin.
+
+**Failing test:** `jvm.SpOvWrap`, judged by `SimVerdict.fatalStackOverflow`
+(`JopJvmTestsBramSim JvmTests SpOvWrap`). Not in CI yet: it is red.
 
 <a id="item-69"></a>
 

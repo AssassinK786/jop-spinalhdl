@@ -46,6 +46,15 @@ class SimVerdictTest extends AnyFunSuite {
     assert(doAll("DeepAll: 2 tests\nDeepRecursion ok\nDeepAll done\n").isLeft)
   }
 
+  test("A fatal-overflow suite passes on a StackOverflowError report only (item 197)") {
+    val v = SimVerdict.fatalStackOverflow _
+    assert(v("SpOvWrap: 1 tests\nBigFrameOverflowUncaught exception: StackOverflowError\nJVM exit!\n").isRight)
+    assert(v("SpOvWrap: 1 tests\nBigFrameOverflow failed! no StackOverflowError: SP 229\nSpOvWrap done\n").isLeft)
+    assert(v("SpOvWrap: 1 tests\nBigFrameOverflowUncaught exception: NullPointerException\n").isLeft)
+    assert(v("SpOvWrap: 1 tests\nBigFrameOverflow").isLeft)
+    assert(v("Uncaught exception: StackOverflowError\n").isLeft)
+  }
+
   test("HelloWorld passes on Hello World and nothing else") {
     assert(SimVerdict.helloWorld("M0\nHello World!\n").isRight)
     assert(SimVerdict.helloWorld("Small boot\nGC init...\n").isLeft)
