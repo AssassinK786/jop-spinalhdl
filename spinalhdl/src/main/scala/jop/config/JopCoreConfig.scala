@@ -380,6 +380,7 @@ case class JopCoreConfig(
   // It costs BRAM -- 8 KB of JBC RAM per CORE, so an SMP build pays per core.
   jpcWidth:     Int              = 13,
   ramWidth:     Int              = 8,
+  stackOverflowMarginOverride: Option[Int] = None,
   blockBits:    Int              = 6,   // 64 blocks -- see jpcWidth above
   /** Cap the linker's method-size limit BELOW what this hardware could run.
     *
@@ -559,7 +560,14 @@ case class JopCoreConfig(
 
   def fetchConfig = FetchConfig(pcWidth, instrWidth, memoryStyle = resolvedMemoryStyle)
   def decodeConfig = DecodeConfig(instrWidth, ramWidth)
+  /** Words above the overflow threshold of a stack with no cache. 16 is the
+    * original JOP margin, and too small for one invoke's jump (item 197); a
+    * 512-word or larger RAM gets 64, a smaller share of it. */
+  def stackOverflowMargin: Int =
+    stackOverflowMarginOverride.getOrElse(if (ramWidth >= 9) 64 else 16)
+
   def stackConfig = StackConfig(dataWidth, jpcWidth, ramWidth,
+    overflowMargin = stackOverflowMargin,
     useDspMul = useDspMul,
     useSyncRam = useSyncRam.getOrElse(true),
     memoryStyle = resolvedMemoryStyle,

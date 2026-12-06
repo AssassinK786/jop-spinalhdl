@@ -241,11 +241,12 @@ case class Sys(clkFreq: HertzNumber, cpuId: Int = 0, cpuCnt: Int = 1, numIoInt: 
   // WEDGED: DeepRecursion printed its name and then produced nothing for 60M
   // cycles, with no exception and no output.
   //
-  // Rising edge, because spOvReg is sticky once set -- a level would re-raise
-  // every cycle. The threshold leaves headroom deliberately
-  // (`stackOverflowThreshold = (1 << ramWidth) - 1 - 16`), so there are 16
-  // words for the handler to work in; raising an exception on a FULL stack
-  // would have nowhere to go.
+  // Rising edge, because spOvReg is a level (item 185) -- raising on the level
+  // would re-raise every cycle until the unwind moves SP back down. The
+  // threshold leaves a margin above it (`StackConfig.stackOverflowThreshold`:
+  // 16 words in a 256-word RAM, 64 from 512 up -- item 197) that must hold
+  // the largest one-step SP jump; raising an exception on a FULL stack would
+  // have nowhere to go.
   //
   // Placed after the write decode below so a hardware overflow wins over a
   // simultaneous software write to IO_EXCEPTION: the overflow is the more

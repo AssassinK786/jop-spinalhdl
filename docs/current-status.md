@@ -40,7 +40,7 @@ correctness defects, then capability gaps, then performance. A broken capability
 nothing depends on ranks below a measurement that could mislead someone.
 
 1. **[#178](#item-178)** — The JOP cluster carrier (four i9+ on one board, linked by a mesh) is not made yet: one bitstream serves all four sockets, taking its straps and its UART pins from the PCB's tables, and builds clean in Vivado; the PCB netlist matches pin plan v2, and in the layout each link's lines match in length to 1.1 mm. XDC fixes go back to its designer, and bank VCCO, the speed grade, the ETH1 LED pins, the Ethernet pairs' impedance and what the modules' flash holds stay open. Ranked here because the plan has to settle before the board is made
-2. **[#197](#item-197)** — Without a stack cache, ONE call to a method with 18+ locals made with SP just under the limit wraps the 8-bit SP into the microcode scratch (0-63): no StackOverflowError, the program hangs. The 16-word margin is smaller than one invoke's 31-word jump. Red test `jvm.SpOvWrap`
+2. **[#197](#item-197)** — Without a stack cache, ONE call to a method with 18+ locals made with SP just under the limit wraps the 8-bit SP into the microcode scratch (0-63): no StackOverflowError, the program hangs. The 16-word margin is smaller than one invoke's 31-word jump. `stack=512`/`1024`/`2048` (64-word margin) is green, DeepAll 4/4 at 2048; still open: the default 256's margin, a wider GC root port for multi-core, board builds
 3. **[#195](#item-195)** — On a stack-cache core an AR-addressed stack access (`Native.rdIntMem`/`wrIntMem`) past the spill region raises `spOv`, but the program then HANGS instead of throwing StackOverflowError -- seen in simulation with no overflow before it; found closing 185
 4. **[#189](#item-189)** — JopSim does not model the board: every exception becomes IllegalMonitorStateException (wrong handler slot since February), DoAll fails at test 5, classic GC only, wall-clock µs, reversed priority, no locking. The counts behind items 179, 54 and 55 measure the classic collector
 5. **[#187](#item-187)** — The µs counter truncates a non-integer MHz clock: 0.74 % fast on the 6-core DDR3 profile; the prescaler overflows above 256 MHz unchecked
@@ -6798,7 +6798,46 @@ un-truncated value `stsp` writes (the 32-bit TOS) plus a write guard so the
 wrapped frame never reaches scratch, or `ramWidth = 9` with the larger margin.
 
 **Failing test:** `jvm.SpOvWrap`, judged by `SimVerdict.fatalStackOverflow`
-(`JopJvmTestsBramSim JvmTests SpOvWrap`). Not in CI yet: it is red.
+(`JopJvmTestsBramSim JvmTests SpOvWrap`). Not in CI at 256 words: it is red
+there.
+
+**Progress 2026-12-06 -- a deeper non-cache stack, with a margin that holds.**
+`stack=<words>[/<margin>]` (a preset switch, like `methodmax=`; `StackOverride`)
+sets `ramWidth`; from 512 words up the margin is 64 (`JopCoreConfig.
+stackOverflowMargin`), a smaller share of a bigger RAM. `Const.STACK_LIMIT`
+(new) is the spOv threshold, so `SpOvWrap` climbs to the real limit at any
+size; `GC.STACK_RAM_WORDS` is `Const.STACK_SIZE`, not 256.
+`JopJvmTestsBramSim` takes the switch as a third argument and links the image
+built with `JOP_PRESET="ep4cgx150Serial stack=N"`.
+
+| `JopJvmTestsBramSim`, no stack cache | result |
+|---|---|
+| `SpOvWrap`, 512 words, margin 16 (`stack=512/16`, red) | hang, 60M cycles: **the same wrap, at 511** |
+| `SpOvWrap`, 512 words, margin 64 | StackOverflowError reported, 0.87M cycles: PASS |
+| `SpOvWrap`, 1024 words | reported: PASS |
+| DoAll, 512 / 1024 / 256 (default, unchanged) | 68/68 each |
+| DeepAll, 512 / 1024 | `DeepRecursion` overflows, reported cleanly -- it needs ~1000 words |
+| **DeepAll, 2048 words** | **4/4**: SP to ~1011, deep GC scan, deep throw, deep `rdIntMem` |
+
+Found on the way, both widths fixed: `JopCore.io.debugRamAddr` and
+`JopCluster.gcRootRamAddr` were hardcoded 8 bits (elaboration failed at
+`ramWidth = 9`). **And a real limit, now guarded:** the cross-core GC root
+port's index is `Sys.rootSel(7 downto 0)` and `GC.rootRead` masks
+`index & 0xff`, so on a MULTI-core cluster with no stack cache a stack above
+256 words would be scanned modulo 256 -- roots missed, live objects
+collected. `JopCluster` now refuses `cpuCnt > 1` with `ramWidth > 8` and no
+stack cache until `rootSel` is widened.
+
+Unit: `StackDepthTest` (sizes, margins >= 31 + 5 from 512 up, refusals,
+`Const.STACK_SIZE`/`STACK_LIMIT`). CI: `SpOvWrap` at 512 and DeepAll at 2048
+in the deep-stack DoAll-matrix entry.
+
+**Still open:** (1) the DEFAULT 256-word stack keeps its 16-word margin, so
+the hole is there on every preset that does not ask for `stack=`: a 40-word
+margin closes it at 152 usable words (from 176), or the default moves to 512;
+(2) widen `rootSel` for multi-core; (3) no board has been built with
+`stack=`: block RAM per core is free on Xilinx (RAMB18 at 512, RAMB36 at 1024)
+and ECP5 at 512, one extra M9K at 512 on Cyclone IV; timing unmeasured.
 
 <a id="item-69"></a>
 

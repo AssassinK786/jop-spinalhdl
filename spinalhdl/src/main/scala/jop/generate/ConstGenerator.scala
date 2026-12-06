@@ -140,6 +140,12 @@ object ConstGenerator {
     require(!scOn || scWords > 0,
       "a stack cache with no spill region has no edge, so no thread save area can be sized")
     val stackSize = if (scOn) 64 + scWords else 1 << scRamWidth
+    // Where spOv rises (StackConfig.overflowLimit): SpOvWrap climbs to it
+    // (item 197), and a deeper stack (`stack=512`) moves it.
+    val scStack = scSys.map(s => config.builtCoreConfig(s, s.coreConfig).stackConfig)
+    val stackLimit =
+      if (scOn) 64 + scWords - scStack.flatMap(_.cacheConfig).map(_.overflowHeadroom).getOrElse(128)
+      else scStack.map(_.stackOverflowThreshold).getOrElse(255 - 16)
 
     val hasEth = config.systems.exists(_.hasDevice(DeviceType.Ethernet))
     // What EthDriver needs to know about the PHY. A board whose PHY address is
@@ -245,6 +251,8 @@ object ConstGenerator {
          |	 * it was the 16-bit VIRTUAL range, 65536, which cost 256 KB a thread.
          |	 */
          |	public static final int STACK_SIZE = $stackSize;
+         |	/** SP at which the hardware raises a stack overflow (spOv: SP >= this). */
+         |	public static final int STACK_LIMIT = $stackLimit;
          |	/** Offset of the real stack in the on-chip RAM (set in jvm.asm) */
          |	public static final int STACK_OFF = 64;
          |	/**

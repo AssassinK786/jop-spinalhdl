@@ -106,14 +106,30 @@ case class StackConfig(
   cacheConfig: Option[StackCacheConfig] = None,
   useDspMul: Boolean = false,
   useSyncRam: Boolean = false,  // true = readSync (BRAM inference), false = readAsync
-  memoryStyle: MemoryStyle = MemoryStyle.Generic  // AlteraLpm = lpm_ram_dp BlackBox with .mif
+  memoryStyle: MemoryStyle = MemoryStyle.Generic,  // AlteraLpm = lpm_ram_dp BlackBox with .mif
+  overflowMargin: Int = 16
 ) {
   require(width == 32, "Data width must be 32 bits")
   require(jpcWidth >= 10 && jpcWidth <= 16, "JPC width must be between 10 and 16 bits")
   require(ramWidth > 0 && ramWidth <= 16, "RAM width must be between 1 and 16")
 
-  /** Stack overflow threshold: max - 16 (only used in single-RAM mode) */
-  def stackOverflowThreshold: Int = (1 << ramWidth) - 1 - 16
+  require(overflowMargin > 0 && overflowMargin < (1 << ramWidth) - 64,
+    s"overflow margin $overflowMargin leaves no stack in a ${1 << ramWidth}-word RAM")
+
+  /** Stack overflow threshold, single-RAM mode: spOv is `sp >= this`. The
+    * margin above it must hold the largest one-step SP jump, an invoke's
+    * `stsp` of up to 31 locals plus its 5-word frame, or that jump lands past
+    * the top of the RAM, wraps into the microcode scratch and is never seen
+    * (item 197). 16 does not; JopCoreConfig picks 64 for a RAM of 512 words
+    * or more. */
+  def stackOverflowThreshold: Int = (1 << ramWidth) - 1 - overflowMargin
+
+  /** The SP at which this core raises spOv, in either mode -- `Const.STACK_LIMIT`. */
+  def overflowLimit: Int = cacheConfig match {
+    case Some(cc) if cc.spillWords > 0 => cc.scratchSize + cc.spillWords - cc.overflowHeadroom
+    case Some(_)                       => (1 << cacheConfig.get.virtualSpWidth) - 1
+    case None                          => stackOverflowThreshold
+  }
 
   /** Initial stack pointer value */
   def initialSP: Int = 128

@@ -40,7 +40,7 @@ object JopTopVerilog {
       a.equalsIgnoreCase("perf") || a.toLowerCase.startsWith("uart=") ||
       a.toLowerCase.startsWith("mcache=") || a.toLowerCase.startsWith("l2sets=") ||
       a.toLowerCase.startsWith("bc=") || a.toLowerCase.startsWith("methodmax=") ||
-      a.toLowerCase.startsWith("baud=") ||
+      a.toLowerCase.startsWith("baud=") || a.toLowerCase.startsWith("stack=") ||
       a.equalsIgnoreCase("buildtree"))
     val base = resolveBase(name, positional)
     val withPerf = if (args.exists(_.equalsIgnoreCase("perf"))) PerfCountersOverride(base) else base
@@ -59,9 +59,12 @@ object JopTopVerilog {
     val withMethodMax = args.find(_.toLowerCase.startsWith("methodmax="))
       .map(a => MethodMaxOverride(withBc, a.substring(10)))
       .getOrElse(withBc)
-    args.find(_.toLowerCase.startsWith("baud="))
+    val withBaud = args.find(_.toLowerCase.startsWith("baud="))
       .map(a => BaudOverride(withMethodMax, a.substring(5).toInt))
       .getOrElse(withMethodMax)
+    args.find(_.toLowerCase.startsWith("stack="))
+      .map(a => StackOverride(withBaud, a.substring(6)))
+      .getOrElse(withBaud)
   }
 
   private def resolveBase(name: String, args: Array[String]): JopConfig = name match {

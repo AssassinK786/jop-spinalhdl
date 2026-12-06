@@ -383,6 +383,26 @@ object MethodMaxOverride {
   }
 }
 
+/** Stack RAM size override for a core with no stack cache:
+  * `stack=<words>[/<margin>]`, words a power of two from 256 to 65536.
+  * Sets `ramWidth`; the margin above the overflow threshold defaults to
+  * JopCoreConfig's (64 from 512 words up -- item 197). */
+object StackOverride {
+  def apply(c: JopConfig, spec: String): JopConfig = {
+    val parts = spec.split("/")
+    val words = parts(0).toInt
+    require(words >= 256 && words <= 65536 && Integer.bitCount(words) == 1,
+      s"stack=$spec: words must be a power of two from 256 to 65536")
+    val rw = Integer.numberOfTrailingZeros(words)
+    val margin = parts.lift(1).map(_.toInt)
+    c.copy(systems = c.systems.map { sys =>
+      def on(cc: JopCoreConfig) = cc.copy(ramWidth = rw, stackOverflowMarginOverride = margin)
+      sys.copy(coreConfig = on(sys.coreConfig),
+               perCoreConfigs = sys.perCoreConfigs.map(_.map(on)))
+    })
+  }
+}
+
 object MCacheOverride {
   def apply(c: JopConfig, spec: String): JopConfig = {
     val parts = spec.split("/")

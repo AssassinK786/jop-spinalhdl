@@ -2006,8 +2006,8 @@ public class GC {
 		Native.wr(0, Const.IO_ROOT_SEL);
 	}
 
-	/** Words in a core's stack RAM (ramWidth = 8 → 256). */
-	static final int STACK_RAM_WORDS = 256;
+	/** Words in a core's stack RAM without a stack cache: 1 << ramWidth. */
+	static final int STACK_RAM_WORDS = Const.STACK_SIZE;
 
 	/** Scan all thread stacks + static fields for young roots. */
 	static void getYoungRoots() {

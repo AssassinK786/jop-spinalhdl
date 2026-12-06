@@ -2,8 +2,9 @@
   A stack overflow by ONE large frame, on a core with no stack cache (status
   item 197). Its own main, like SpOvAll: the overflow ends the program.
 
-  The non-cache stack is a 256-word RAM with an 8-bit SP; spOv rises at
-  SP >= 239 (STACK_SIZE - 1 - 16). The invoke microcode moves SP up by a
+  The non-cache stack is a 256-word RAM with an 8-bit SP (or 2^ramWidth
+  words, `stack=512`); spOv rises at SP >= Const.STACK_LIMIT, 239 at 256
+  words with the original 16-word margin. The invoke microcode moves SP up by a
   method's locals (varcnt, up to 31 words) in ONE `stsp`, then pushes the
   5-word frame. A call made with SP just under 239 and 18+ locals therefore
   lands SP past 255, which wraps to the bottom of the RAM -- the microcode's
@@ -22,8 +23,8 @@ import com.jopdesign.sys.Native;
 
 public class SpOvWrap {
 
-	// spOv's threshold on a non-cache core; climb to a little under it.
-	static final int LIMIT = Const.STACK_SIZE - 1 - 16;
+	// spOv's threshold (SP >= LIMIT); climb to a little under it.
+	static final int LIMIT = Const.STACK_LIMIT;
 	static final int NEAR = LIMIT - 12;
 
 	static int bigSp;

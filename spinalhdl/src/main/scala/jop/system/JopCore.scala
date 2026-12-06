@@ -105,7 +105,7 @@ case class JopCore(
     val debugRd = out Bool()      // Memory read (stmra)
 
     // Debug: RAM slot read
-    val debugRamAddr = in UInt(8 bits)
+    val debugRamAddr = in UInt(config.ramWidth bits)
     val debugRamData = out Bits(32 bits)
 
     // Debug: I/O activity counters

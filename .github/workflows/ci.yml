@@ -775,6 +775,42 @@ jobs:
             exit 1
           fi
 
+      # A DEEPER STACK WITHOUT A CACHE (item 197): `stack=<words>` sets the
+      # stack RAM's size. SpOvWrap at 512 words: one call with 31 locals made
+      # just under the overflow limit must be REPORTED (the 64-word margin holds
+      # the invoke's one-step jump; 16 let SP wrap into the microcode scratch and
+      # hang). DeepAll at 2048 words: the deep-stack suite, which needs ~1000
+      # words, passes with no stack cache at all.
+      - name: Build SpOvWrap (512) and DeepAll (2048) for a deep non-cache stack
+        if: matrix.app == 'DeepAll'
+        env:
+          TARGET_JDK_HOME: ${{ steps.jdk8.outputs.path }}
+        run: |
+          make -C java JOP_PRESET="ep4cgx150Serial stack=512" runtime
+          make -C java/apps/JvmTests APP_NAME=SpOvWrap JOP_PRESET="ep4cgx150Serial stack=512"
+          make -C java JOP_PRESET="ep4cgx150Serial stack=2048" runtime
+          make -C java/apps/JvmTests APP_NAME=DeepAll JOP_PRESET="ep4cgx150Serial stack=2048"
+          ls -l build/ep4cgx150Serial-stack512/java/apps/JvmTests/SpOvWrap.jop \
+                build/ep4cgx150Serial-stack2048/java/apps/JvmTests/DeepAll.jop
+
+      - name: Run SpOvWrap (512 words) and DeepAll (2048 words), no stack cache
+        if: matrix.app == 'DeepAll'
+        run: |
+          sbt -J-Xmx4g --no-colors "Test/runMain jop.system.JopJvmTestsBramSim JvmTests SpOvWrap stack=512" 2>&1 \
+            | sed -r 's/\x1B\[[0-9;]*[mK]//g' | tee spovwrap.log
+          if ! grep -q 'PASS: StackOverflowError reported' spovwrap.log; then
+            echo "::error::SpOvWrap: a large frame near the limit was not reported as a stack overflow (item 197)"
+            grep -E 'SpOvWrap|BigFrame|Uncaught|FAIL' spovwrap.log || tail -40 spovwrap.log
+            exit 1
+          fi
+          sbt -J-Xmx4g --no-colors "Test/runMain jop.system.JopJvmTestsBramSim JvmTests DeepAll stack=2048" 2>&1 \
+            | sed -r 's/\x1B\[[0-9;]*[mK]//g' | tee deep2048.log
+          if ! grep -q 'PASS: 4 ok of 4 tests' deep2048.log; then
+            echo "::error::DeepAll on a 2048-word non-cache stack did not pass"
+            grep -E 'Deep|Uncaught|FAIL' deep2048.log || tail -40 deep2048.log
+            exit 1
+          fi
+
       # simWorkspace is the one piece of a failing run that cannot be
       # reconstructed afterwards — it dies with the runner. Both CI failures so
       # far (items 29 and 30) were intermittent and did NOT reproduce locally on

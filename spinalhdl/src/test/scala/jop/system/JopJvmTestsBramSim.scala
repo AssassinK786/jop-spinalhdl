@@ -8,7 +8,7 @@ import jop.utils.{JopFileLoader, JopSimDefaults, TestHistory}
 import jop.memory.JopMemoryConfig
 import jop.sim.SimVerdict
 import java.io.PrintWriter
-import jop.config.MicrocodePaths
+import jop.config.{JopCoreConfig, MicrocodePaths}
 
 /**
  * BRAM simulation running JVM test suite (jvm.DoAll)
@@ -20,8 +20,19 @@ object JopJvmTestsBramSim extends App {
   // EXC_SPOV (item 133); now the overflow is reported uncaught and the program
   // ends, as every overflow does without a stack cache (item 185).
   val appName = if (args.length > 1) args(1) else "DoAll"
-  val jopFilePath = jop.utils.SimApp.jop(
-    if (args.length > 0) args(0) else "JvmTests", appName)
+  // Optional preset switches for the core AND the image, e.g. `stack=512`
+  // (a 512-word stack RAM, item 197): the image is the one built with
+  // JOP_PRESET="ep4cgx150Serial stack=512", whose Const matches.
+  val presetArgs: Seq[String] = args.drop(2).toSeq
+  val jopFilePath = s"${jop.generate.BuildLayout.default.javaDir(jop.utils.SimApp.defaultPreset, presetArgs)}" +
+    s"/apps/${if (args.length > 0) args(0) else "JvmTests"}/$appName.jop"
+  private val baseCore = JopCoreConfig(memConfig = JopMemoryConfig(mainMemSize = 512 * 1024))
+  val coreConfig: JopCoreConfig = presetArgs.find(_.startsWith("stack=")).fold(baseCore) { a =>
+    val probe = jop.config.JopConfig.ep4cgx150Serial
+    val sc = jop.config.StackOverride(probe, a.substring(6)).system.coreConfig
+    baseCore.copy(ramWidth = sc.ramWidth, stackOverflowMarginOverride = sc.stackOverflowMarginOverride)
+  }
+  println(s"Stack RAM ${1 << coreConfig.ramWidth} words, overflow at SP >= ${coreConfig.stackConfig.stackOverflowThreshold}")
   val romFilePath = MicrocodePaths.simulationRom
   val ramFilePath = MicrocodePaths.simulationRam
   val logFilePath = "build/sim-logs/jvmtests_bram_simulation.log"
@@ -40,7 +51,7 @@ object JopJvmTestsBramSim extends App {
   private val simSeed: Int = JopSimDefaults.seed()
 
   JopSimDefaults.config
-    .compile(JopCoreTestHarness(romData, ramData, mainMemData, memSize = bramSize))
+    .compile(JopCoreTestHarness(romData, ramData, mainMemData, memSize = bramSize, coreConfig = Some(coreConfig)))
     .doSim(seed = simSeed) { dut =>
       val log = { new java.io.File(logFilePath).getParentFile.mkdirs(); new PrintWriter(logFilePath) }
       var uartOutput = new StringBuilder

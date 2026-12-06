@@ -57,6 +57,15 @@ case class JopCluster(
   // `cpuCnt <= N` guard was standing in for; it belongs here, where it is
   // checked at elaboration rather than assumed at runtime. Raising it means
   // widening rootSel and the decode in the root mux below.
+  // THE SAME PORT SETS THE STACK DEPTH ON A MULTI-CORE CLUSTER. Its index field
+  // is bits 7..0 and GC.rootRead masks `index & 0xff`, so with no stack cache
+  // a stack RAM above 256 words (`stack=512`, item 197) would be read modulo
+  // 256 by the collector: roots past word 255 missed, live objects collected.
+  // A stack cache is read from its spill region instead, so it is not limited.
+  require(cpuCnt == 1 || baseConfig.ramWidth <= 8 || baseConfig.useStackCache,
+    s"a ${1 << baseConfig.ramWidth}-word stack RAM on $cpuCnt cores: the cross-core GC " +
+    "root port's index is 8 bits (Sys.rootSel(7 downto 0)), so the collector " +
+    "would miss every root above word 255. Widen rootSel first.")
   require(cpuCnt <= 16,
     s"cpuCnt = $cpuCnt exceeds 16: the cross-core GC root port's target field " +
     "is 4 bits (Sys.rootSel(11 downto 8)), so cores above 15 alias onto lower " +
@@ -275,7 +284,7 @@ case class JopCluster(
   // JopDebugProtocolSim does, and that sim is not in CI. Declaration hoisted;
   // the single assignment stays with the logic that computes it, since
   // SpinalHDL rejects a second one as an assignment overlap.
-  val gcRootRamAddr = Vec(UInt(8 bits), cpuCnt)
+  val gcRootRamAddr = Vec(UInt(baseConfig.ramWidth bits), cpuCnt)
 
   val debugCtrl: Option[DebugController] = debugConfig.map { cfg =>
     val debugBmbParam = if (cfg.hasMemAccess) Some(inputParam) else None
@@ -759,7 +768,7 @@ case class JopCluster(
       val hit = sel(11 downto 8).asUInt === U(t, 4 bits)
       a = a | Mux(hit, sel(7 downto 0).asUInt, U(0, 8 bits))
     }
-    gcRootRamAddr(t) := a
+    gcRootRamAddr(t) := a.resized
   }
   if (cpuCnt > 1) for (r <- 0 until cpuCnt) {
     val sel  = cores(r).io.rootSel
