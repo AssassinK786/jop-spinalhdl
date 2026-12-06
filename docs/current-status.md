@@ -6877,10 +6877,39 @@ index as `rootSel(21 downto 14) ## rootSel(7 downto 0)` at `ramWidth` bits;
 stack-cache path only widens its port types), unit tests 572/572
 (`jop.config/pipeline/io/sim/generate`), `SysFormal`/`StackStageFormal` pass.
 
-**Not covered:** every other preset's hardware build -- only the A-E115FB,
-single core, has been built and run at 512. Xilinx and ECP5 hold 512 words in
+**Multi-core on hardware at the 512 default, 2026-12-06** (after the push,
+`1617cb23`, whose CI went 12/12):
+
+| board | build | `SmpGcTest` (all cores) | DoAll |
+|---|---|---|---|
+| Wukong DDR3, `wukongSmp 4` | WNS +0.016, WHS +0.045 ns; 54 RAMB36 + 19 RAMB18 | 2/2 `SMPGC OK`, STACKROOT OK at core 1 SP 309 | 3/3, 68/68 |
+| A-E115FB DDR2, `ae115fbDdr2Smp 2` | seed 5: +0.140 ns (JOP clock), worst +0.086; 234 M9Ks (+2) | 2/2 `SMPGC OK`, STACKROOT OK at SP 309 | 3/3, 68/68 |
+
+So the cross-core scan reads a root above word 256 on both vendors' boards.
+
+**The A-E115FB 2-core's timing is seed-bound, not stack-bound.** JOP-clock
+setup slack, slow 100 C, control at the same HEAD with `stack=256`:
+
+| seed | 256 words | 512 words |
+|---|---|---|
+| 1 (default) | +0.390 | -0.105 |
+| 2 | +0.019 | -1.447 |
+| 3 | +0.104 | +0.550 |
+| 5 | -- | +0.140 |
+
+Both failing 512 seeds fail on ONE path, and it is not the stack: core 1's
+`BmbMemoryController.addrReg` -> `LruCacheCore.cmdFifo` (a LUT-RAM FIFO); no
+`StackStage` node is among the ten worst at either seed. The same design at
+256 missed on the default seed too at item 181 (-0.210, which is why item 181
+ran seed 5). The extra M9K per core moves placement; the weak path is the
+cache's command FIFO. A seed is still needed for this preset; a fix for that
+path is its own question. Evidence: `build/item197-hw/` (seed projects,
+`seed1-output_files`).
+
+**Not covered:** other presets' hardware builds (EP4CGX150 cannot be loaded:
+no blaster), ECP5 boards. Xilinx and ECP5 hold 512 words in
 the block a 256-word stack already used; Cyclone IV takes one more M9K per
-core. Multi-core at 512 is simulation only (2 cores, BRAM).
+core.
 
 **Guard:** `StackDepthTest`; in CI's deep-stack entry `SpOvWrap` (default),
 `JopIhluGcBramSim` (STACKROOT, default) and DeepAll at `stack=2048`; every
