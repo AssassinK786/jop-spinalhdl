@@ -14,6 +14,7 @@ public class LongArithmetic extends TestCase {
 		ok = ok && subTest();
 		ok = ok && mulTest();
 		ok = ok && divTest();
+		ok = ok && remTest();
 		ok = ok && andTest();
 		ok = ok && orTest();
 		ok = ok && xorTest();
@@ -125,6 +126,38 @@ public class LongArithmetic extends TestCase {
 		ok = ok && divCheck(Long.MIN_VALUE + 2, 2, 0xC000000000000001L);
 		ok = ok && divCheck(Long.MIN_VALUE + 1, 2, 0xC000000000000001L);
 		ok = ok && !divCheck(Long.MIN_VALUE + 1, 2, 0xC000000000000000L);
+		// MIN_VALUE by a divisor above 2^62: f_ldiv is right here (its
+		// comparison is `(r-1) >= (b-1)`); kept beside lrem's (item 183).
+		ok = ok && divCheck(Long.MIN_VALUE, Long.MAX_VALUE, -1);
+		ok = ok && divCheck(Long.MIN_VALUE, -Long.MAX_VALUE, 1);
+		ok = ok && divCheck(Long.MIN_VALUE, 0x4000000000000001L, -1);
+		ok = ok && divCheck(Long.MIN_VALUE, Long.MIN_VALUE, 1);
+		ok = ok && divCheck(Long.MIN_VALUE, -1, Long.MIN_VALUE);
+		return ok;
+	}
+
+	private boolean remCheck(long a, long b, long r) {
+		long help = a % b;
+		return (help == r) && (a % b == r);
+	}
+
+	private boolean remTest() {
+		boolean ok;
+		ok = remCheck(5, 2, 1);
+		ok = ok && remCheck(-5, 2, -1);
+		ok = ok && remCheck(5, -2, 1);
+		ok = ok && remCheck(-5, -2, -1);
+		ok = ok && remCheck(0x100000005L, 0x100000000L, 5);
+		ok = ok && remCheck(Long.MIN_VALUE, 2, 0);
+		ok = ok && remCheck(Long.MIN_VALUE, -1, 0);
+		ok = ok && remCheck(Long.MIN_VALUE, Long.MIN_VALUE, 0);
+		ok = ok && remCheck(Long.MAX_VALUE, Long.MIN_VALUE, Long.MAX_VALUE);
+		// MIN_VALUE by a divisor above 2^62 (status item 183): lrem's
+		// remainder reaches 2^63 and its signed `r >= b` overflowed. No
+		// preset implements lrem in hardware, so every board ran this.
+		ok = ok && remCheck(Long.MIN_VALUE, Long.MAX_VALUE, -1);
+		ok = ok && remCheck(Long.MIN_VALUE, -Long.MAX_VALUE, -1);
+		ok = ok && remCheck(Long.MIN_VALUE, 0x4000000000000001L, -4611686018427387903L);
 		return ok;
 	}
 

@@ -275,7 +275,9 @@ public class JVM {
 				r |= 1;
 			}
 			a <<= 1;
-			if (r >= b) {
+			// r < 2b, so it can reach 2^31, which is negative as a signed
+			// number and still >= b: compare it unsigned (status item 183).
+			if (r < 0 || r >= b) {
 				r -= b;
 				c |= 1;
 			}
@@ -363,7 +365,9 @@ public class JVM {
 				r |= 1;
 			}
 			a <<= 1;
-			if (r>=b) {
+			// r < 2b, so it can reach 2^31, which is negative as a signed
+			// number and still >= b: compare it unsigned (status item 183).
+			if (r < 0 || r >= b) {
 				r -= b;
 			}
 		}
@@ -396,7 +400,9 @@ public class JVM {
 				r |= 1;
 			}
 			a <<= 1;
-			if (r>=b) {
+			// r < 2b, so it can reach 2^63, which is negative as a signed
+			// number and still >= b: compare it unsigned (status item 183).
+			if (r < 0 || r >= b) {
 				r -= b;
 			}
 		}

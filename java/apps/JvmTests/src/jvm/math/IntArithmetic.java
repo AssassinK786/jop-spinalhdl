@@ -14,6 +14,7 @@ public class IntArithmetic extends TestCase {
 		ok = ok && subTest();
 		ok = ok && mulTest();
 		ok = ok && divTest();
+		ok = ok && remTest();
 		ok = ok && andTest();
 		ok = ok && orTest();
 		ok = ok && xorTest();
@@ -116,6 +117,38 @@ public class IntArithmetic extends TestCase {
 		ok = ok && divCheck(0x80000002, 2, 0xC0000001);
 		ok = ok && divCheck(0x80000001, 2, 0xC0000001);
 		ok = ok && !divCheck(0x80000001, 2, 0xC0000000);
+		// MIN_VALUE by a divisor above 2^30 (status item 183): the software
+		// divide's remainder reaches 2^31 and its signed `r >= b` overflowed.
+		ok = ok && divCheck(Integer.MIN_VALUE, Integer.MAX_VALUE, -1);
+		ok = ok && divCheck(Integer.MIN_VALUE, -Integer.MAX_VALUE, 1);
+		ok = ok && divCheck(Integer.MIN_VALUE, 0x40000001, -1);
+		ok = ok && divCheck(Integer.MIN_VALUE, 0x7F7FFFFF, -1);
+		ok = ok && divCheck(Integer.MIN_VALUE, Integer.MIN_VALUE, 1);
+		ok = ok && divCheck(Integer.MIN_VALUE, -1, Integer.MIN_VALUE);
+		return ok;
+	}
+
+	private boolean remCheck(int a, int b, int r) {
+		int help = a % b;
+		return (help == r) && (a % b == r);
+	}
+
+	private boolean remTest() {
+		boolean ok;
+		ok = remCheck(5, 2, 1);
+		ok = ok && remCheck(-5, 2, -1);
+		ok = ok && remCheck(5, -2, 1);
+		ok = ok && remCheck(-5, -2, -1);
+		ok = ok && remCheck(2049025, 736, 1);
+		ok = ok && remCheck(Integer.MIN_VALUE, 2, 0);
+		ok = ok && remCheck(Integer.MIN_VALUE, -1, 0);
+		ok = ok && remCheck(Integer.MIN_VALUE, Integer.MIN_VALUE, 0);
+		ok = ok && remCheck(Integer.MAX_VALUE, Integer.MIN_VALUE, Integer.MAX_VALUE);
+		// Item 183, as in divTest.
+		ok = ok && remCheck(Integer.MIN_VALUE, Integer.MAX_VALUE, -1);
+		ok = ok && remCheck(Integer.MIN_VALUE, -Integer.MAX_VALUE, -1);
+		ok = ok && remCheck(Integer.MIN_VALUE, 0x40000001, -1073741823);
+		ok = ok && remCheck(Integer.MIN_VALUE, 0x7F7FFFFF, 0xFF7FFFFF);
 		return ok;
 	}
 
