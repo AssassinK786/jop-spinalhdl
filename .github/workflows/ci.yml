@@ -861,9 +861,11 @@ jobs:
           make -C java/apps/Small APP_NAME=CardMarkTest APP_PKG=test
           make -C java/apps/Small APP_NAME=SmpMajorStop APP_PKG=test
           make -C java/apps/Small APP_NAME=SmpArrayCopy APP_PKG=test
+          make -C java/apps/Small APP_NAME=ExcIntTest APP_PKG=test
           ls -l build/ep4cgx150Serial/java/apps/Small/CardMarkTest.jop \
                 build/ep4cgx150Serial/java/apps/Small/SmpMajorStop.jop \
-                build/ep4cgx150Serial/java/apps/Small/SmpArrayCopy.jop
+                build/ep4cgx150Serial/java/apps/Small/SmpArrayCopy.jop \
+                build/ep4cgx150Serial/java/apps/Small/ExcIntTest.jop
 
       # CardTableTest needs no .jop and takes seconds. It covers marking,
       # tenure-window gating, the RMW forwarding path, and -- since item 131 --
@@ -997,6 +999,23 @@ jobs:
           fi
           grep -E 'SmpArrayCopy:' arraycopy.log
 
+      # Does a caught exception leave interrupts enabled? (status item 186.)
+      # The hardware clears intEna on every exception it raises; what turns it
+      # back on is f_athrow's Native.unlock(0) -- monitorexit microcode at lock
+      # count 0. RED with that lock/unlock removed: the hardware NPE and bounds
+      # cases lose the interrupt, the software divide-by-zero does not.
+      # Here because it needs a java/apps/Small image. ~3.5M simulated cycles.
+      - name: Interrupts after a caught exception
+        run: sbt "Test/runMain jop.system.JopExcIntSim" 2>&1 | tee excint.log
+
+      - name: Check exception/interrupt result
+        run: |
+          if ! grep -q 'PASS: a caught exception leaves interrupts enabled' excint.log; then
+            echo "::error::JopExcIntSim: an interrupt was lost after a caught exception, or the sim did not finish"
+            grep -E 'FAIL|ExcIntTest|EXCINT' excint.log || tail -40 excint.log
+            exit 1
+          fi
+
       - name: Upload failure diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
@@ -1007,5 +1026,6 @@ jobs:
             cardstall.log
             cardmark.log
             majorstop.log
+            excint.log
           retention-days: 14
           if-no-files-found: warn

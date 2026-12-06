@@ -742,7 +742,16 @@ public class JVM {
 	}
 	static void f_arraylength() { JVMHelp.noim(); /* jvm.asm */ }
 	static Throwable f_athrow(Throwable t) {
-		Native.lock(0); // Just lock on address 0 as a form of Global lock
+		// Just lock on address 0 as a form of Global lock.
+		//
+		// The lock/unlock pair is ALSO what re-enables interrupts after a
+		// hardware exception (status item 186): Sys clears intEna when it
+		// raises one, nothing in JVMHelp.except()/handleException() writes it
+		// back, and Native.unlock is the monitorexit microcode, which writes
+		// IO_INT_ENA = 1 when the lock count returns to 0. Without this pair a
+		// caught NullPointerException or bounds exception leaves interrupts off
+		// for good (JopExcIntSim goes red). Keep that in mind before replacing it.
+		Native.lock(0);
 		int i, j;
 		// get frame pointer
 		int fp = Native.getSP()-4;
