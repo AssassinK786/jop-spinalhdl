@@ -15,9 +15,10 @@ import jop.config.MicrocodePaths
  */
 object JopJvmTestsBramSim extends App {
 
-  // App selectable, so the non-cache path can be pointed at jvm.DeepAll — the
-  // case that HANGS here (192 usable stack words against ~250 needed) because
-  // spOv is not wired to EXC_SPOV. Status item 133.
+  // App selectable, so the non-cache path can be pointed at jvm.DeepAll (192
+  // usable stack words against ~250 needed). It HUNG until spOv was wired to
+  // EXC_SPOV (item 133); now the overflow is reported uncaught and the program
+  // ends, as every overflow does without a stack cache (item 185).
   val jopFilePath = jop.utils.SimApp.jop(
     if (args.length > 0) args(0) else "JvmTests",
     if (args.length > 1) args(1) else "DoAll")

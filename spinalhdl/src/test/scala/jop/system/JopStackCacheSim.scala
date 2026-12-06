@@ -28,7 +28,10 @@ case class JopStackCacheTestHarness(
   val baseConfig = JopCoreConfig(
     memConfig = JopMemoryConfig(mainMemSize = memSize),
     useStackCache = true,
-    spillBaseAddrOverride = Some(0)  // Dedicated spill BRAM: addresses start at 0
+    spillBaseAddrOverride = Some(0), // Dedicated spill BRAM: addresses start at 0
+    // ...and it is 64 KB (spillBramSize below): the stack's limit, so an
+    // overflow raises EXC_SPOV as on a board, not wraps SP (status item 185).
+    spillWordsOverride = Some(64 * 1024 / 4)
   )
 
   val io = new Bundle {
@@ -1017,7 +1020,7 @@ object JopJvmTestsStackCacheBramSim extends App {
       // SimVerdict.doAll judges both by it; this printed them and exited 0
       // whatever they said. JbeBench and ThreadAll, which this also runs,
       // print results for a person to read, and get no verdict here.
-      if (Set("DoAll", "DeepAll").contains(app)) SimVerdict.doAll(uartOutput.toString) match {
+      if (Set("DoAll", "DeepAll", "SpOvAll").contains(app)) SimVerdict.doAll(uartOutput.toString) match {
         case Right(what) => println(s"PASS: $what")
         case Left(why) =>
           println(s"FAIL: $why")

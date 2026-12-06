@@ -40,7 +40,7 @@ correctness defects, then capability gaps, then performance. A broken capability
 nothing depends on ranks below a measurement that could mislead someone.
 
 1. **[#178](#item-178)** — The JOP cluster carrier (four i9+ on one board, linked by a mesh) is not made yet: one bitstream serves all four sockets, taking its straps and its UART pins from the PCB's tables, and builds clean in Vivado; the PCB netlist matches pin plan v2, and in the layout each link's lines match in length to 1.1 mm. XDC fixes go back to its designer, and bank VCCO, the speed grade, the ETH1 LED pins, the Ethernet pairs' impedance and what the modules' flash holds stay open. Ranked here because the plan has to settle before the board is made
-2. **[#185](#item-185)** — Stack overflow raises an exception once per run (`spOvReg` is never cleared), and the stack cache's spill-region fault, ORed into the same level, is lost with it
+2. **[#195](#item-195)** — On a stack-cache core an AR-addressed stack access (`Native.rdIntMem`/`wrIntMem`) past the spill region raises `spOv`, but the program then HANGS instead of throwing StackOverflowError -- seen in simulation with no overflow before it; found closing 185
 3. **[#189](#item-189)** — JopSim does not model the board: every exception becomes IllegalMonitorStateException (wrong handler slot since February), DoAll fails at test 5, classic GC only, wall-clock µs, reversed priority, no locking. The counts behind items 179, 54 and 55 measure the classic collector
 4. **[#187](#item-187)** — The µs counter truncates a non-integer MHz clock: 0.74 % fast on the 6-core DDR3 profile; the prescaler overflows above 256 MHz unchecked
 5. **[#188](#item-188)** — Timer and interrupt edges: a deadline already past waits ~72 min (`startMission` can write one), SWINT numbers alias onto the scheduler, a spurious interrupt 0, and a request in its ack cycle is lost
@@ -212,12 +212,12 @@ Exactly the items in [§1](#1-outstanding-now--in-priority-order), sorted by ID.
 - **[170](#item-170)** — the XC7A100T on the DB_FPGA V5 loses received frames at 1 Gb/s when the data toggles, and each loss blacks the receiver out
 - **[178](#item-178)** — The JOP cluster carrier's mesh builds clean as one bitstream for all four sockets, and its PCB netlist matches the plan; questions stay open before it is made
 - **[179](#item-179)** — A method call and its return cost ~130 cycles, about half of Kfl's; `idle/direct` is mostly their memory reads
-- **[185](#item-185)** — stack overflow is raised once per run, and the stack cache's spill-region fault is lost with it
 - **[187](#item-187)** — the microsecond counter is wrong at a clock that is not a whole number of MHz
 - **[188](#item-188)** — timer and interrupt edge cases: a past deadline waits 72 minutes, SWINT aliasing, spurious interrupt 0, a lost request
 - **[189](#item-189)** — JopSim does not model the board, and three items' measurements were taken on it
 - **[191](#item-191)** — the microcode toolchain fails silently
 - **[192](#item-192)** — facts restated across languages with nothing tying the copies, and the coverage the round found missing
+- **[195](#item-195)** — a stack access past the spill region raises spOv, then the program hangs instead of throwing
 
 ### Closed
 
@@ -324,6 +324,7 @@ Marked closed in the heading or here, sorted by ID.
 - **[182](#item-182)** — ~~`System.arraycopy` keeps writing to the old copy if a collection moves the array mid-copy~~ — CLOSED 2026-12-05: the copy runs in 64-element chunks under `GC.mutex`, re-reading the data pointers per chunk; `JopSmpArrayCopySim` red then green; A-E115FB DDR2 2-core A/B 0/10 control vs 10/10 fix (p = 5.4e-6)
 - **[183](#item-183)** — ~~software `idiv`/`irem` and `lrem` give wrong answers at `MIN_VALUE` with a large divisor~~ — CLOSED 2026-12-06: the remainder is compared unsigned; DoAll's `IntArithmetic`/`LongArithmetic` gained MIN_VALUE cases and `remTest`s, red 66/68 then green 68/68 on Java, microcode and hardware divide
 - **[184](#item-184)** — ~~hardware float/double: `f2i` wrong from 2^24 to 2^31; mixed-sign add/subtract rounds 1 ulp high~~ — CLOSED 2026-12-06: `f2i` shifts left for exponents 24-30; a mixed-sign add/sub takes the floor (A - B - sticky); random JVM differentials in `FloatComputeUnitTest`/`DoubleComputeUnitTest` red then green, DoAll's `FloatTest`/`DoubleArith` too; Wukong `wukongSdrAllCu` DoAll 3/3 68/68
+- **[185](#item-185)** — ~~stack overflow is raised once per run, and the stack cache's spill-region fault is lost with it~~ — CLOSED 2026-12-06: `spOvReg` is a level; a stack-cache core keeps 128 words of headroom and recovers on top of the overflowed stack (`except()` no longer moves SP onto main's frames, which made every overflow uncaught); without a stack cache an overflow is reported uncaught and ends the program, by design; `SpOvAll` red then green, in CI; the spill-region fault's recovery split out as 195
 - **[186](#item-186)** — ~~a caught hardware exception leaves interrupts disabled~~ — CLOSED 2026-12-06: not a defect: the hardware does clear `intEna`, but the throw's `f_athrow` takes and releases the global lock, and that `monitorexit` re-enables interrupts; `JopExcIntSim` shows it (green unchanged; red with the lock removed, NPE/bounds lose the interrupt and divide-by-zero does not) and guards it in CI. Hand-disabled regions are still re-enabled by a catch, as by any monitor
 - **[190](#item-190)** — ~~the hardware float/double units flush subnormals to zero; Java requires gradual underflow~~ — CLOSED 2026-12-06: gradual underflow in both units; a signed shift count that made large cancellations wrong ((1 + 2^-23) - 1 was 512.0) fixed with it; software `fcmp` returns -1/0/1; subnormal differentials and DoAll red then green; Wukong `wukongSdrAllCu` DoAll 3/3 68/68, +279 / +858 LUTs
 - **[193](#item-193)** — ~~a stack-cache freeze let the branch target, the local address and the immediate move under the held instruction~~ — CLOSED 2026-12-04: fixed in `1504d2b3`; Wukong SDR 2-core A/B 0/20 control vs 20/20 fix (p = 7.3e-12)
@@ -6021,7 +6022,7 @@ pairs a third of the time.
 
 <a id="item-185"></a>
 
-### Item 185 — Stack overflow is raised once per run, and the stack cache's spill-region fault is lost with it
+### Item 185 — ~~Stack overflow is raised once per run, and the stack cache's spill-region fault is lost with it~~ — CLOSED 2026-12-06: fixed in simulation, cached and uncached; the recovery itself was broken too
 
 **Found 2026-12-03** by boundary review B11 ([item 110](#item-110)).
 **Verified by reading.**
@@ -6046,6 +6047,84 @@ on the stack-cache design.
 and an uncached simulation; both must be caught. Then an AR access past the
 spill region after a caught overflow must still fault. Correct the four stale
 comments with the fix.
+
+**FIXED 2026-12-06** — red then green in simulation. **The record was half the
+story: recovery from a hardware stack overflow did not work even ONCE.**
+
+**What the test found.** `jvm.StackOverflowTwice`, in its own suite
+`jvm.SpOvAll` (it must overflow the stack, so not in DoAll), recurses until
+StackOverflowError, catches it, three times over, and checks the catching
+frame's local and that the suite reaches its last line. On HEAD:
+
+| design | result |
+|---|---|
+| no stack cache (`JopJvmTestsBramSim`) | `Uncaught exception: StackOverflowError` on the FIRST overflow |
+| stack cache (`JopJvmTestsStackCacheBramSim`) as it was | no overflow at all: SP ran to 65,471 and wrapped. The harness sets `spillBaseAddrOverride`, which forced `spillWords` to 0, "unbounded", so `spOvReg` was never assigned (Spinal warned UNASSIGNED REGISTER) |
+| stack cache, with the harness given its real 64 KB extent | `Uncaught exception: StackOverflowError` on the first overflow (SP 16,443 against a limit of 16,432) |
+
+Why the first one is uncaught: `JVMHelp.except()` moved SP down to `STACK_OFF`
+to make room, so `handleException()` and `f_athrow` ran on top of the OLDEST
+frames, `main`'s, overwriting them. `f_athrow`'s unwind must only descend (it
+breaks on `next >= fp`, a guard against corrupt frames), and the first link
+from those frames points back up to the overflowed stack: break, "uncaught".
+Relaxing the guard would only resume on frames the handler had already
+overwritten.
+
+**The fix.**
+- `StackStage`: `spOvReg` is a registered LEVEL, `sp >= limit`, in both modes,
+  not a latch. It falls when a caught overflow's unwind moves SP back down, so
+  the next overflow, or an `arFault` pulse, is a new rising edge for `Sys`.
+- Stack cache: the limit is `scratchSize + spillWords - overflowHeadroom`,
+  with `overflowHeadroom = 128` (was 16). Recovery now runs ON TOP of the
+  overflowed stack. Measured: it went 49-51 words past the limit for a small
+  overflowing frame, and the frame that crosses the limit is pushed whole
+  first (up to ~67 words), so 16 never fitted. 128 of 8,192 words per core. A
+  `require` keeps the region at least twice the headroom.
+- `JVMHelp.except()`: on a stack-cache core (`Const.STACK_CACHE`) it no longer
+  moves SP; StackOverflowError is thrown and caught like any exception.
+- **Without a stack cache an overflow is fatal, deliberately.** There are 192
+  stack words in all; 128 of headroom would leave 64. `except()` still drops
+  SP to `STACK_OFF` there, so the "Uncaught exception: StackOverflowError"
+  report can run, and the program ends -- a clear report, never a hang and
+  never a resume on overwritten frames. That is what HEAD already did;
+  it is now documented as the design.
+- `JopCoreConfig.spillWordsOverride`: a harness with its own spill memory can
+  state its extent; `JopStackCacheSim` passes its 64 KB BRAM, so cached-harness
+  runs overflow as a board does instead of wrapping SP.
+- The four comments that said EXC_SPOV is never raised or that a non-cache
+  overflow hangs (`HwExceptionTest`, `DoAll`, `DeepAll`, `JopJvmTestsBramSim`)
+  now say what happens.
+
+**Red then green** (cached sim, `wukongDdr3`-linked image -- its Const has
+the stack-cache constants):
+
+| | result |
+|---|---|
+| HEAD (latch, SP reset, 16 headroom) | uncaught on the first overflow |
+| the fix with only the latch put back | first overflow caught, second never raised: SP ran to 65,471, no verdict |
+| the fix | `StackOverflowTwice ok`, `PASS: 1 ok of 1 tests`, max SP 16,369 |
+
+`StackCacheArAccessTest`'s straddle case put SP at 1,070 in a 1,088-word
+region and asserted no spOv; with 128 words of headroom that SP is past the
+limit (960), so it now asserts spOv IS raised there and falls again once SP is
+back at 150 -- a unit test of the level.
+
+**Regressions:** unit tests `StackCacheArAccessTest`, `StackTest`,
+`StackSpillGeometryTest`, `StackCacheFlushTest`, `SysFormal` 92/92; DeepAll on
+the cached sim 4/4 (`wukongDdr3` image and CI's default-preset image); DoAll on
+the uncached sim 68/68; `JopExcIntSim` (item 186) PASS.
+
+**Split out: [item 195](#item-195).** The record also asked that a stack
+access past the spill region still fault after a caught overflow. The level
+makes `spOv` rise for it (unit-tested), but in the whole machine such an access
+-- alone, with no overflow before it -- hangs the program instead of throwing.
+
+**Not covered:** hardware (simulation only); SMP; an overflow inside an
+interrupt handler or a synchronized method (the unwind's monitorexit path).
+
+**Guard:** `SpOvAll` on `JopJvmTestsStackCacheBramSim` in CI's deep-stack
+DoAll-matrix entry (built for `wukongDdr3`), and the straddle case in
+`StackCacheArAccessTest`.
 
 <a id="item-186"></a>
 
@@ -6622,6 +6701,33 @@ takes item 182's per-chunk lock like any other.
 
 **Guard:** `jvm.SystemCopy` in DoAll, which CI's `JopJvmTestsBramSim` baseline
 and every other DoAll sim run.
+
+<a id="item-195"></a>
+
+### Item 195 — A stack access past the spill region raises spOv, then the program hangs instead of throwing
+
+**Found 2026-12-06** while closing [item 185](#item-185). **Seen in
+simulation; cause not looked into.**
+
+On a stack-cache core an AR-addressed stack access (`Native.rdIntMem`,
+`Native.wrIntMem`: `star` then `ldmi`/`stmi`) past the core's spill region
+raises `arFault`, ORed into `spOv` (item 133), which `Sys` turns into
+EXC_SPOV. `StackCacheArAccessTest` shows the fault is raised and that the
+access reaches no memory. But in the whole machine the exception never arrives
+as a StackOverflowError: `jvm.StackOverflowTwice` with only
+`try { Native.rdIntMem(60000); } catch (StackOverflowError e) {...}`, and no
+stack overflow before it, prints its name and then nothing on
+`JopJvmTestsStackCacheBramSim` (`wukongDdr3` image, item 185's fixed RTL and
+runtime): 20M cycles, max SP 169, no verdict. With an overflow caught first,
+the same access instead ran SP up to 65,091.
+
+**Who is hit:** only code that reads or writes the stack by address past its
+region -- `Native.*IntMem` with a bad address, or a corrupted frame walked by
+`f_athrow` or the GC's stack scan. Ordinary Java cannot address the stack.
+
+**Failing test first:** the access above, caught as StackOverflowError, in
+`SpOvAll`; the trace of where the core goes after the fault (the exception
+dispatch at a bytecode boundary vs. the AR access still in flight).
 
 <a id="item-69"></a>
 

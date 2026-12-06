@@ -50,6 +50,16 @@ case class StackCacheConfig(
   require(numBanks == 3, "Only 3-bank configuration supported")
   require(bankSize > 0 && bankSize <= 256, "Bank size must be 1-256")
   require(scratchSize == 64, "Scratch size must be 64 (fixed by JOP microcode)")
+
+  /** Words left between the overflow limit and the region's end -- status
+    * item 185. Recovery runs ON TOP of the overflowed stack (JVMHelp.except()
+    * no longer moves SP on a cached core), so this must hold the frame that
+    * crossed the limit (it is pushed whole before the exception is taken: up
+    * to ~67 words, 31 locals + 31 stack + linkage) plus except() ->
+    * handleException() -> f_athrow() -> f_instanceof(). Measured 2026-12-06:
+    * 51 words past the limit for a small overflowing frame. The old 16 was
+    * never enough -- recovery would have run past the region's end. */
+  def overflowHeadroom: Int = 128
   require(virtualSpWidth >= 8 && virtualSpWidth <= 16, "Virtual SP width must be 8-16")
   require(burstLen == 0 || (burstLen >= 2 && (burstLen & (burstLen - 1)) == 0),
     "burstLen must be 0 or power-of-2 >= 2")
@@ -1466,20 +1476,25 @@ case class StackStage(
   // 2026-09-15 the cached mode had NO limit at all -- `spOv` was computed only
   // in the single-RAM branch -- so a cached stack simply ran out of its spill
   // region and started writing into the next core's.
+  //
+  // A LEVEL, not a latch -- status item 185. `spOvReg` was set at the limit and
+  // never cleared, and Sys raises EXC_SPOV on the RISING edge of
+  // `spOv = spOvReg || arFault`: the first overflow of a run raised, every later
+  // one raised nothing, and neither did the spill-region fault ORed into it.
+  // High only while SP is at or past the limit, it falls when the unwind of a
+  // caught StackOverflowError moves SP back down, and the next overflow (or
+  // arFault pulse) is a new edge.
   if (!useCache) {
-    when(sp === U(config.stackOverflowThreshold, spWidth bits)) {
-      spOvReg := True
-    }
+    // No room to recover on 192 words (see overflowHeadroom): here an
+    // overflow is reported uncaught and the program ends (JVMHelp.except()).
+    spOvReg := sp >= U(config.stackOverflowThreshold, spWidth bits)
   } else {
     val cc = config.cacheConfig.get
     if (cc.spillWords > 0) {
-      // Same 16-word margin the single-RAM threshold leaves: the handler resets
-      // SP to STACK_OFF before doing anything (JVMHelp.except()), but it needs
-      // room to get that far.
-      val limit = cc.scratchSize + cc.spillWords - 16
-      when(sp >= U(limit, spWidth bits)) {
-        spOvReg := True
-      }
+      require(cc.spillWords > 2 * cc.overflowHeadroom,
+        s"spill region of ${cc.spillWords} words leaves no room for overflow headroom ${cc.overflowHeadroom}")
+      val limit = cc.scratchSize + cc.spillWords - cc.overflowHeadroom
+      spOvReg := sp >= U(limit, spWidth bits)
     }
   }
 

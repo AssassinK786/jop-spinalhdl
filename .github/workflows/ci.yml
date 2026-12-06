@@ -747,6 +747,34 @@ jobs:
         # so JopDcuCacheSim stopping nine tests short passed (item 177).
         run: .github/scripts/check-doall-log.sh sim.log "${{ matrix.name }}"
 
+      # A HARDWARE STACK OVERFLOW, caught three times, then a stack access past
+      # the spill region faulting after them (status item 185: spOvReg latched,
+      # so only the first overflow of a run ever raised, and the recovery moved
+      # SP onto main's frames, so even that one was reported uncaught). On the
+      # deep-stack entry only, because it needs the stack cache. Linked for
+      # wukongDdr3, NOT the default preset: JVMHelp.except() recovers only when
+      # Const.STACK_CACHE says the core has the headroom, and ep4cgx150Serial's
+      # Const says it has none.
+      - name: Build SpOvAll.jop for a stack-cache preset
+        if: matrix.app == 'DeepAll'
+        env:
+          TARGET_JDK_HOME: ${{ steps.jdk8.outputs.path }}
+        run: |
+          make -C java JOP_PRESET=wukongDdr3 runtime
+          make -C java/apps/JvmTests APP_NAME=SpOvAll JOP_PRESET=wukongDdr3
+          ls -l build/wukongDdr3/java/apps/JvmTests/SpOvAll.jop
+
+      - name: Run SpOvAll (stack overflow, caught)
+        if: matrix.app == 'DeepAll'
+        run: |
+          sbt -J-Xmx4g --no-colors "Test/runMain jop.system.JopJvmTestsStackCacheBramSim JvmTests SpOvAll 60000000 wukongDdr3" 2>&1 \
+            | sed -r 's/\x1B\[[0-9;]*[mK]//g' | tee spov.log
+          if ! grep -q 'PASS: 1 ok of 1 tests' spov.log; then
+            echo "::error::SpOvAll: a hardware stack overflow was not caught, or a later one was not raised"
+            grep -E 'SpOvAll|StackOverflow|Uncaught|FAIL|not caught|not faulted' spov.log || tail -40 spov.log
+            exit 1
+          fi
+
       # simWorkspace is the one piece of a failing run that cannot be
       # reconstructed afterwards — it dies with the runner. Both CI failures so
       # far (items 29 and 30) were intermittent and did NOT reproduce locally on

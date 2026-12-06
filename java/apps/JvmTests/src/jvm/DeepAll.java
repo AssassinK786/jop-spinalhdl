@@ -8,9 +8,10 @@
 
   It cannot simply be added to DoAll: without the stack cache the classic stack
   is 256 words with 64 of scratch, leaving 192 usable, and deepSum(50) alone
-  needs roughly 250. On a non-cache config it does not fail, it HANGS -- 60M
-  cycles with no output and no exception, because spOv is not wired to EXC_SPOV.
-  Adding it to DoAll would wedge every non-cache board.
+  needs roughly 250. On a non-cache config it overflows the stack, which there
+  is reported as an uncaught StackOverflowError and ends the program (items 133,
+  185: it HUNG until spOv was wired). Adding it to DoAll would end the suite
+  early on every non-cache board.
 
   So it gets its own main, and JopStackCacheSim runs THIS.
 */

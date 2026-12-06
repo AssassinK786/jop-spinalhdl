@@ -411,12 +411,18 @@ class StackCacheArAccessTest extends AnyFunSuite {
       def check(ok: Boolean, what: => String): Unit = if (!ok) failures += what
       val regionBytes = StraddleWords.toLong * 4
 
-      stsp(dut, 1070)                               // legal SP, in the straddling bank
+      // SP 1070 is inside the region but in its overflow HEADROOM (the limit
+      // is 1088 - 128 = 960, item 185): the stack a StackOverflowError's
+      // recovery runs on, so this bank does get dirty for real.
+      stsp(dut, 1070)                               // in the straddling bank
       assert(dut.io.sp.toInt == 1070, s"stsp did not land: sp=${dut.io.sp.toInt}")
       writeAr(dut, 1060, 0x12345678L)               // dirty that bank, as a push would
+      check(mon.spOvCycles > 0, "SP in the overflow headroom raised no spOv")
       stsp(dut, 150)                                // evict it: a dirty spill
-
-      check(mon.spOvCycles == 0, "a legal SP raised spOv")
+      // A LEVEL (item 185): low again once SP is back below the limit, so the
+      // next overflow or region fault is a new edge.
+      dut.clockDomain.waitSampling(3)
+      check(!dut.io.spOv.toBoolean, "spOv stayed high after SP came back below the limit")
       val stray = mon.cmds.filter { case (_, a) => a >= regionBytes }
       check(stray.isEmpty,
         s"${stray.size} DMA transfers past the region's end (byte ${regionBytes}): " +

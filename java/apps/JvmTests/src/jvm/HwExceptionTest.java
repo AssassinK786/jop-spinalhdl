@@ -12,9 +12,10 @@ import com.jopdesign.sys.Native;
  *     (IO_EXCPT -> BmbSys excPend -> BytecodeFetchStage sys_exc ->
  *      JVMHelp.except() -> throw IMSExc)
  *
- * Note: StackOverflowError hardware detection (EXC_SPOV) is untestable -
- * no hardware writes EXC_SPOV, and JVMHelp.except() resets SP for SPOV
- * which corrupts non-overflowed stacks. T1 only tests throw+catch.
+ * T1 only tests throw+catch. A HARDWARE stack overflow (EXC_SPOV, which
+ * StackStage does raise -- status items 133, 185) is jvm.StackOverflowTwice,
+ * run from jvm.SpOvAll on a stack-cache core: it must overflow the stack, so
+ * it cannot sit in DoAll.  (This said EXC_SPOV was never raised; it is.)
  */
 public class HwExceptionTest extends TestCase {
 

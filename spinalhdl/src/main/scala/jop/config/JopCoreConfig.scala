@@ -400,6 +400,11 @@ case class JopCoreConfig(
   useCmpSync:   Boolean          = false,
   useStackCache: Boolean         = false,
   spillBaseAddrOverride: Option[Int] = None,
+  /** With `spillBaseAddrOverride`: the words of spill memory the override's
+    * base has, so StackStage can raise EXC_SPOV at its edge. Unset, the extent
+    * is unknown and the stack is unbounded (status item 185: the stack-cache
+    * harness's SP ran past its 64 KB spill BRAM and wrapped). */
+  spillWordsOverride: Option[Int] = None,
   useDspMul:    Boolean          = false,
   useSyncRam:   Option[Boolean]  = None,
   memoryStyle:  Option[MemoryStyle] = None,
@@ -564,7 +569,7 @@ case class JopCoreConfig(
       // The region this core owns, so StackStage can fault at its edge instead
       // of spilling into the next core's. 0 when an override supplies the base,
       // because then the extent is not ours to know. Item 133.
-      spillWords = if (spillBaseAddrOverride.isDefined) 0
+      spillWords = if (spillBaseAddrOverride.isDefined) spillWordsOverride.getOrElse(0)
                    else memConfig.stackRegionWordsPerCore,
       spillBaseAddr = spillBaseAddrOverride.getOrElse {
         val memWords = (memConfig.mainMemSize / 4).toInt

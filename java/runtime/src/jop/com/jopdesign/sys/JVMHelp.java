@@ -108,11 +108,19 @@ public class JVMHelp {
 	 */
 	static void except() {
 		saved_sp = Native.getSP();
-		if (Native.rdMem(Const.IO_EXCPT)==Const.EXC_SPOV) {
-			// reset stack pointer
+		// STACK OVERFLOW -- status item 185. Moving SP down to STACK_OFF made
+		// room for the handler, but its frames then overwrote the OLDEST frames
+		// (main's), and f_athrow's unwind, which must only descend, met a link
+		// pointing back up and reported the error uncaught -- on every design.
+		// With the stack cache the hardware leaves overflowHeadroom (128 words)
+		// above its limit, so recovery runs on top of the overflowed stack and
+		// a StackOverflowError is caught like any other exception. Without it
+		// there are 192 words in all and no room to spare: SP still drops to
+		// STACK_OFF so that the "Uncaught exception: StackOverflowError" report
+		// can run, and the program ends there.
+		if (Const.STACK_CACHE == 0 && Native.rdMem(Const.IO_EXCPT)==Const.EXC_SPOV) {
 			Native.setSP(Const.STACK_OFF);
 		}
-		// we have more stack available now for the stack overflow
 		handleException();
 	}
 	

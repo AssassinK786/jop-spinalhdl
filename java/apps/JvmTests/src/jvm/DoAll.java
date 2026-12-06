@@ -139,7 +139,8 @@ public class DoAll {
 		// creates many temporary objects). Run on SDRAM or FPGA targets.
 		// DeepRecursion: runs from jvm.DeepAll, NOT from here. It needs ~250
 		// stack words and the classic stack has 192 usable, so on a non-cache
-		// config it HANGS rather than failing -- spOv is not wired to EXC_SPOV.
+		// config it overflows: EXC_SPOV is raised (items 133, 185) and, with no
+		// room to recover there, reported uncaught -- the end of the suite.
 		// The old comment here said "run via JopStackCacheSim which includes it
 		// explicitly"; that sim ran DoAll, so each side pointed at the other and
 		// the test ran nowhere (status item 133).
