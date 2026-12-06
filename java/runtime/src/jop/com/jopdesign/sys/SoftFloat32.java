@@ -234,17 +234,19 @@ public final class SoftFloat32 {
 		if (((f1 | f2) << 1) == 0)
 			return 0;
 
-		// actual comparison
+		// actual comparison. -1/0/1, as the JVM specification requires of
+		// fcmpl/fcmpg -- this returned the raw difference of the bit patterns
+		// (status item 190); javac only branches on its sign, so nothing broke.
 		if (f1 < 0) {
 			if (f2 < 0) {
-				return f2 - f1;
+				return (f2 < f1) ? -1 : 1;
 			} else {
 				return -1;
 			}
 		} else if (f2 < 0) {
 			return 1;
 		} else {
-			return f1 - f2;
+			return (f1 < f2) ? -1 : 1;
 		}
 	}
 

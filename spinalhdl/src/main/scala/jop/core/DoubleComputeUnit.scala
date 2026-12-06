@@ -120,9 +120,18 @@ case class DoubleComputeUnit(config: DoubleComputeUnitConfig = DoubleComputeUnit
     val rawExp  = bits(62 downto 52).asUInt   // 11 bits
     val rawFrac = bits(51 downto 0).asUInt    // 52 bits
     sign := bits(63)
-    when(rawExp === 0) {
+    when(rawExp === 0 && rawFrac === 0) {
       exp := S(0, 13 bits); mant := U(0, 55 bits)
       isZero := True; isInf := False; isNaN := False
+    } elsewhen (rawExp === 0) {
+      // Subnormal (status item 190): 0.frac x 2^-1022. NORMALISE it: with the
+      // leading 1 at fraction bit p, shift left by lz = 52 - p and take
+      // exponent -1022 - lz (down to -1074).
+      val f53 = U"1'b0" @@ rawFrac
+      val lz = clz53(f53)
+      exp := S(-1022, 13 bits) - lz.resize(13 bits).asSInt
+      mant := ((f53 |<< lz).resize(53 bits) @@ U"2'b00")
+      isZero := False; isInf := False; isNaN := False
     } elsewhen (rawExp === 0x7FF) {
       exp := S(2047, 13 bits)
       mant := (U"1'b1" @@ rawFrac @@ U"2'b00").resized
@@ -164,6 +173,24 @@ case class DoubleComputeUnit(config: DoubleComputeUnitConfig = DoubleComputeUnit
   // ========================================================================
   // CLZ helpers
   // ========================================================================
+  def clz53(v: UInt): UInt = {
+    val count = UInt(6 bits)
+    count := 53
+    for (i <- 0 to 52) {
+      when(v(i)) { count := U(52 - i, 6 bits) }
+    }
+    count
+  }
+
+  def clz24(v: UInt): UInt = {
+    val count = UInt(5 bits)
+    count := 24
+    for (i <- 0 to 23) {
+      when(v(i)) { count := U(23 - i, 5 bits) }
+    }
+    count
+  }
+
   def clz57(v: UInt): UInt = {
     val count = UInt(6 bits)
     count := 57
@@ -306,14 +333,12 @@ case class DoubleComputeUnit(config: DoubleComputeUnitConfig = DoubleComputeUnit
         } elsewhen (aZero && bZero) {
           resultReg := toResult((aSign & bSign) ## B"63'x0"); state := State.DONE
         } elsewhen (aZero) {
-          // Return B repacked
-          val bBiased = (bExp + 1023).resize(13 bits)
-          val bPacked = bSign ## bBiased(10 downto 0).asBits ## bMant(53 downto 2).asBits
-          resultReg := toResult(bPacked); state := State.DONE
+          // x + 0 is x: return the operand's own bits (bSign is already
+          // flipped for dsub). Re-packing the unpacked value would have to
+          // denormalise a subnormal again (item 190).
+          resultReg := toResult(bSign ## opbReg(62 downto 0)); state := State.DONE
         } elsewhen (bZero) {
-          val aBiased = (aExp + 1023).resize(13 bits)
-          val aPacked = aSign ## aBiased(10 downto 0).asBits ## aMant(53 downto 2).asBits
-          resultReg := toResult(aPacked); state := State.DONE
+          resultReg := toResult(aSign ## opaReg(62 downto 0)); state := State.DONE
         } otherwise {
           val expDiff = (aExp - bExp).resize(13 bits)
           addIsSubOp := (aSign =/= bSign)
@@ -414,7 +439,10 @@ case class DoubleComputeUnit(config: DoubleComputeUnitConfig = DoubleComputeUnit
               .otherwise  { shAmt := lz - 2 }
             val shifted = (sum |<< shAmt).resize(57 bits)
             resMant := shifted(54 downto 0)
-            resExp := resExp - shAmt.asSInt.resize(13 bits)
+            // WIDEN, THEN sign: `shAmt.asSInt` read a count of 2^(n-1) or more as
+            // negative, so a large cancellation moved the exponent UP --
+            // (1 + 2^-23) - 1 gave 512.0 (found 2026-12-06, item 190's differential).
+            resExp := resExp - shAmt.resize(13 bits).asSInt
             state := State.ROUND
           }
         }
@@ -717,9 +745,18 @@ case class DoubleComputeUnit(config: DoubleComputeUnitConfig = DoubleComputeUnit
         val fRawExp = floatBits(30 downto 23).asUInt   // 8 bits
         val fFrac   = floatBits(22 downto 0).asUInt    // 23 bits
 
-        when(fRawExp === 0) {
-          // Zero or subnormal -> zero
+        when(fRawExp === 0 && fFrac === 0) {
           resultReg := toResult(fSign ## B"63'x0"); state := State.DONE
+        } elsewhen (fRawExp === 0) {
+          // A subnormal float is a NORMAL double (status item 190): frac x
+          // 2^-149. Leading 1 at bit p = 23 - lz: biased exponent
+          // p - 149 + 1023 = 897 - lz, the bits below it the fraction.
+          val f24 = U"1'b0" @@ fFrac
+          val lz = clz24(f24)
+          val norm = (f24 |<< lz).resize(24 bits)
+          val dExp = U(897, 11 bits) - lz.resize(11 bits)
+          resultReg := toResult(fSign ## dExp.asBits ## norm(22 downto 0).asBits ## B"29'x0")
+          state := State.DONE
         } elsewhen (fRawExp === 0xFF) {
           when(fFrac === 0) {
             // Inf
@@ -755,10 +792,9 @@ case class DoubleComputeUnit(config: DoubleComputeUnitConfig = DoubleComputeUnit
           when(spExp >= 255) {
             // Overflow -> Inf
             resultReg := toResult32(aSign ## B"8'xFF" ## B"23'x0"); state := State.DONE
-          } elsewhen (spExp <= 0) {
-            // Underflow -> zero (FTZ)
-            resultReg := toResult32(aSign ## B"31'x0"); state := State.DONE
           } otherwise {
+            // Below the float normal range ROUND shifts into the float
+            // subnormal range first (status item 190); no flush here.
             // Set d2fMode so ROUND uses single-precision packing
             d2fMode := True
             // resMant: take upper 26 bits of the double mantissa (hidden + 23 frac + guard + round)
@@ -833,13 +869,31 @@ case class DoubleComputeUnit(config: DoubleComputeUnitConfig = DoubleComputeUnit
     // ROUND (RNE) — double or single precision depending on d2fMode
     // ======================================================================
     is(State.ROUND) {
+     // GRADUAL UNDERFLOW (status item 190). A result below the normal range
+     // (-1022, or -126 when rounding to float for d2f) is shifted right into
+     // the subnormal range, the bits shifted out joining sticky, and comes
+     // back here to round. Both layouts keep the hidden bit at resMant(54).
+     // Only an underflowing result pays this cycle.
+     val minExp = Mux(d2fMode, S(-126, 13 bits), S(-1022, 13 bits))
+     when(resExp < minExp) {
+      val d = (minExp - resExp).asUInt
+      val sh = UInt(6 bits)
+      when(d > 56) { sh := 56 } otherwise { sh := d.resize(6 bits) }
+      val lost = (resMant.resize(57 bits) & ((U(1, 57 bits) |<< sh) - 1)) =/= 0
+      resMant := (resMant |>> sh).resize(55 bits)
+      sticky := sticky | lost
+      resExp := minExp
+     } otherwise {
       when(d2fMode) {
         // Single-precision rounding (for D2F)
         // resMant(54 downto 31) = hidden + 23 frac, resMant(30) = guard, resMant(29) = round
         val guard    = resMant(30)
         val roundBit = resMant(29)
         val mantLsb  = resMant(31)
-        val roundUp  = guard & (roundBit | sticky | mantLsb)
+        // Bits 28..0 are zero from D2F_EXEC, but the underflow shift above
+        // can move bits down into them (item 190): they are below round, so
+        // they are sticky.
+        val roundUp  = guard & (roundBit | sticky | (resMant(28 downto 0) =/= 0) | mantLsb)
 
         val mantToRound = resMant(54 downto 31)  // 24 bits
         val rounded = UInt(25 bits)
@@ -862,8 +916,8 @@ case class DoubleComputeUnit(config: DoubleComputeUnitConfig = DoubleComputeUnit
         val biasedExp = (finalExp + 127).resize(13 bits)
         when(biasedExp >= 255) {
           resultReg := toResult32(resSign ## B"8'xFF" ## B"23'x0")
-        } elsewhen (biasedExp <= 0) {
-          resultReg := toResult32(resSign ## B"31'x0")
+        } elsewhen (finalExp === -126 && !rounded(23)) {
+          resultReg := toResult32(resSign ## B"8'x00" ## frac)  // float subnormal (item 190)
         } otherwise {
           resultReg := toResult32(resSign ## biasedExp(7 downto 0).asBits ## frac)
         }
@@ -898,13 +952,14 @@ case class DoubleComputeUnit(config: DoubleComputeUnitConfig = DoubleComputeUnit
         val biasedExp = (finalExp + 1023).resize(13 bits)
         when(biasedExp >= 2047) {
           resultReg := toResult(resSign ## B"11'x7FF" ## B"52'x0")  // overflow -> Inf
-        } elsewhen (biasedExp <= 0) {
-          resultReg := toResult(resSign ## B"63'x0")  // underflow -> zero (FTZ)
+        } elsewhen (finalExp === -1022 && !rounded(52)) {
+          resultReg := toResult(resSign ## B"11'x000" ## frac)  // subnormal (item 190)
         } otherwise {
           resultReg := toResult(resSign ## biasedExp(10 downto 0).asBits ## frac)
         }
         state := State.DONE
       }
+     }
     }
 
     // ======================================================================

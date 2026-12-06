@@ -422,8 +422,11 @@ class FloatComputeUnitTest extends AnyFunSuite {
       implicit val cd: ClockDomain = dut.clockDomain
       cd.forkStimulus(10); SimTimeout(10000); initIo(dut); cd.waitSampling(5)
 
-      // Small normalized floats whose product underflows (below min normal ~1.18e-38)
-      assertFloat(runFloat(dut, 1e-20f, 1e-20f, FMUL), 0.0f, "1e-20 * 1e-20 -> 0 (FTZ)")
+      // Below the smallest normal (~1.18e-38) Java underflows GRADUALLY: 1e-40
+      // is a subnormal, not 0 (this asserted 0, flush-to-zero, until item 190).
+      assertFloat(runFloat(dut, 1e-20f, 1e-20f, FMUL), 1e-20f * 1e-20f, "1e-20 * 1e-20 -> subnormal")
+      // Below the smallest subnormal (~1.4e-45) it is 0.
+      assertFloat(runFloat(dut, 1e-30f, 1e-30f, FMUL), 0.0f, "1e-30 * 1e-30 -> 0")
     }
   }
 
@@ -499,7 +502,14 @@ class FloatComputeUnitTest extends AnyFunSuite {
       var n = 0
       for (_ <- 0 until 6000) {
         val a = randNormal()
-        val b = if (rnd.nextBoolean()) near(a) else randNormal()
+        // A third: the same exponent and only low bits changed, so fadd or
+        // fsub cancels massively (ADD_NORM's long left shifts, which a
+        // signed shift count got wrong until 2026-12-06).
+        val b = rnd.nextInt(3) match {
+          case 0 => a ^ (rnd.nextInt() & ((1 << (1 + rnd.nextInt(23))) - 1))
+          case 1 => near(a)
+          case _ => randNormal()
+        }
         // runFloat(dut, x, y, op) computes y op x.
         val sum = jb(jf(a) + jf(b)); val dif = jb(jf(a) - jf(b))
         val prd = jb(jf(a) * jf(b)); val quo = jb(jf(a) / jf(b))
@@ -517,6 +527,108 @@ class FloatComputeUnitTest extends AnyFunSuite {
         n += 1
       }
       println(s"[184] float differential: $n operand pairs, wrong: " +
+        (if (wrong.isEmpty) "none" else wrong.mkString(", ")))
+      first.foreach(s => println(s"  $s"))
+      assert(wrong.isEmpty, s"hardware float differs from the JVM: ${wrong.mkString(", ")}; first: ${first.headOption.getOrElse("")}")
+    }
+  }
+
+  // ========================================================================
+  // Status item 190 -- gradual underflow, red before the fix
+  // ========================================================================
+  test("sub_massive_cancellation") {
+    // Found 2026-12-06 by item 190's large differential: ADD_NORM took the
+    // left-shift count (5 bits, up to 25) as SIGNED before widening it, so a
+    // shift of 16 or more moved the exponent the wrong way. Equal exponents
+    // and mantissas agreeing in their top 16+ bits are rare in random pairs.
+    compileFull().doSim(seed = 42) { dut =>
+      implicit val cd: ClockDomain = dut.clockDomain
+      cd.forkStimulus(10); SimTimeout(100000); initIo(dut); cd.waitSampling(5)
+      val a = java.lang.Float.intBitsToFloat(0x3F800001) // 1 + 2^-23
+      // runFloat(dut, x, y, FSUB) computes y - x.
+      assertFloat(runFloat(dut, 1.0f, a, FSUB), a - 1.0f, "(1 + 2^-23) - 1")
+      val b = java.lang.Float.intBitsToFloat(0x3F810000) // 1 + 2^-7
+      val c = java.lang.Float.intBitsToFloat(0x3F810001)
+      assertFloat(runFloat(dut, b, c, FSUB), c - b, "shift 16")
+      assertFloat(runFloat(dut, -b, c, FADD), c + -b, "shift 16, fadd")
+      val s1 = java.lang.Float.intBitsToFloat(0x0057C000)
+      val s2 = java.lang.Float.intBitsToFloat(0x0057C062)
+      assertFloat(runFloat(dut, s2, s1, FSUB), s1 - s2, "subnormal - nearby subnormal")
+    }
+  }
+
+  test("subnormal_cases") {
+    // The hardware flushed subnormal operands and results to zero; Java
+    // requires gradual underflow (the user's decision, 2026-12-03).
+    compileFull().doSim(seed = 42) { dut =>
+      implicit val cd: ClockDomain = dut.clockDomain
+      cd.forkStimulus(10); SimTimeout(100000); initIo(dut); cd.waitSampling(5)
+      val minV = Float.MinPositiveValue
+      val minN = java.lang.Float.MIN_NORMAL
+      // runFloat(dut, x, y, op) computes y op x.
+      assertBits(runFloat(dut, 0f, minV, FCMPL), int32Bits(1), "fcmpl(MIN_VALUE, 0f)")
+      assertBits(runFloat(dut, minV, 0f, FCMPG), int32Bits(-1), "fcmpg(0f, MIN_VALUE)")
+      assertFloat(runFloat(dut, 0.5f, minN, FMUL), minN * 0.5f, "MIN_NORMAL * 0.5f")
+      assertFloat(runFloat(dut, minV, minN, FSUB), minN - minV, "MIN_NORMAL - MIN_VALUE")
+      assertFloat(runFloat(dut, minV, minV, FADD), minV + minV, "MIN_VALUE + MIN_VALUE")
+      val s1 = java.lang.Float.intBitsToFloat(0x00300000)
+      val s2 = java.lang.Float.intBitsToFloat(0x00000300)
+      assertFloat(runFloat(dut, s2, s1, FDIV), s1 / s2, "subnormal / subnormal")
+      assertFloat(runFloat(dut, 0f, s1, FADD), s1 + 0f, "subnormal + 0")
+      assertFloat(runFloat(dut, 1e30f, s1, FMUL), s1 * 1e30f, "subnormal * 1e30")
+      assertBits(runFloat(dut, s1, 0, F2I), 0, "f2i(subnormal)")
+    }
+  }
+
+  test("subnormal_differential_against_jvm") {
+    // As random_differential_against_jvm, with operands drawn subnormal or
+    // small enough that products, quotients and differences land in the
+    // subnormal range -- and fcmpl/fcmpg, whose answer the flush changed.
+    compileFull().doSim(seed = 42) { dut =>
+      implicit val cd: ClockDomain = dut.clockDomain
+      cd.forkStimulus(10); SimTimeout(100000000); initIo(dut); cd.waitSampling(5)
+      val rnd = new scala.util.Random(190)
+      def finiteNonZero(b: Int) = (b & 0x7F800000) != 0x7F800000 && (b & 0x7FFFFFFF) != 0
+      def draw(): Int = {
+        var b = 0
+        do {
+          b = rnd.nextInt(10) match {
+            case 0 | 1 | 2 | 3 => rnd.nextInt() & 0x807FFFFF                         // subnormal
+            case 4 | 5 | 6 => (rnd.nextInt() & 0x807FFFFF) | ((1 + rnd.nextInt(40)) << 23) // small normal
+            case 7 => (rnd.nextInt() & 0x807FFFFF) | ((100 + rnd.nextInt(60)) << 23)    // around 1
+            case _ => (rnd.nextInt() & 0x807FFFFF) | ((200 + rnd.nextInt(54)) << 23)    // large
+          }
+        } while (!finiteNonZero(b))
+        b
+      }
+      def jf(b: Int) = java.lang.Float.intBitsToFloat(b)
+      def jb(f: Float) = java.lang.Float.floatToRawIntBits(f)
+      def cmp(x: Float, y: Float, nan: Int) =
+        if (x.isNaN || y.isNaN) nan else if (x < y) -1 else if (x > y) 1 else 0
+      val wrong = scala.collection.mutable.LinkedHashMap[String, Int]().withDefaultValue(0)
+      val first = scala.collection.mutable.ArrayBuffer[String]()
+      def check(name: String, got: Long, want: Int, what: String): Unit = {
+        val w = want.toLong & 0xFFFFFFFFL
+        val bothNaN = name.startsWith("f") && !name.startsWith("fcmp") && name != "f2i" &&
+          java.lang.Float.isNaN(jf(want)) && java.lang.Float.isNaN(jf(got.toInt))
+        if (got != w && !bothNaN) {
+          wrong(name) += 1
+          if (first.size < 12) first += f"$name $what: want 0x$w%08X got 0x$got%08X"
+        }
+      }
+      val pairs = 6000
+      for (_ <- 0 until pairs) {
+        val a = draw(); val b = draw()
+        val what = f"0x$a%08X, 0x$b%08X"
+        check("fadd", runOp(dut, b, a, FADD), jb(jf(a) + jf(b)), what)
+        check("fsub", runOp(dut, b, a, FSUB), jb(jf(a) - jf(b)), what)
+        check("fmul", runOp(dut, b, a, FMUL), jb(jf(a) * jf(b)), what)
+        check("fdiv", runOp(dut, b, a, FDIV), jb(jf(a) / jf(b)), what)
+        check("fcmpl", runOp(dut, b, a, FCMPL), cmp(jf(a), jf(b), -1), what)
+        check("fcmpg", runOp(dut, b, a, FCMPG), cmp(jf(a), jf(b), 1), what)
+        check("f2i", runOp(dut, a, 0, F2I), jf(a).toInt, what)
+      }
+      println(s"[190] float subnormal differential: $pairs operand pairs, wrong: " +
         (if (wrong.isEmpty) "none" else wrong.mkString(", ")))
       first.foreach(s => println(s"  $s"))
       assert(wrong.isEmpty, s"hardware float differs from the JVM: ${wrong.mkString(", ")}; first: ${first.headOption.getOrElse("")}")

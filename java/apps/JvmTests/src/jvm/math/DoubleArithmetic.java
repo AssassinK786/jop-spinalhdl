@@ -24,9 +24,27 @@ public class DoubleArithmetic extends TestCase {
 		return ok;
 	}
 
+	/**
+	 * Status item 190: gradual underflow, which the hardware double unit
+	 * flushed to zero, and a cancellation of 32+ bits, which its normalising
+	 * left shift got wrong ((1 + 2^-32) - 1 was 4294967296.0).
+	 */
+	boolean item190(double one, double minV, double minN) {
+		boolean ok = minV > 0.0;
+		ok = ok && minN * 0.5 == 0x1.0p-1023;
+		ok = ok && minN - minV == 0x0.fffffffffffffp-1022;
+		ok = ok && minV + minV == 0x1.0p-1073;
+		double a = one + 0x1.0p-32;
+		ok = ok && a - one == 0x1.0p-32;
+		double b = one + 0x1.0p-52;
+		ok = ok && b - one == 0x1.0p-52;
+		return ok;
+	}
+
 	public boolean test() {
 
 		boolean ok = item184(1.0, 0x1.8p-54);
+		ok = ok && item190(1.0, Double.MIN_VALUE, 0x1.0p-1022); // MIN_NORMAL: not in this runtime's Double
 
 		double a = 2.0;
 		double b = 3.0;

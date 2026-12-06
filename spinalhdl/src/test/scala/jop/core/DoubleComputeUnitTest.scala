@@ -650,7 +650,12 @@ class DoubleComputeUnitTest extends AnyFunSuite {
       var n = 0
       for (_ <- 0 until 3000) {
         val a = randNormal()
-        val b = if (rnd.nextBoolean()) near(a) else randNormal()
+        // A third: only low bits changed, so dadd or dsub cancels massively.
+        val b = rnd.nextInt(3) match {
+          case 0 => a ^ (rnd.nextLong() & ((1L << (1 + rnd.nextInt(52))) - 1))
+          case 1 => near(a)
+          case _ => randNormal()
+        }
         val what = f"0x$a%016X, 0x$b%016X"
         val sum = jb(jd(a) + jd(b)); val dif = jb(jd(a) - jd(b))
         val prd = jb(jd(a) * jd(b)); val quo = jb(jd(a) / jd(b))
@@ -673,6 +678,112 @@ class DoubleComputeUnitTest extends AnyFunSuite {
         n += 1
       }
       println(s"[184] double differential: $n operand pairs, wrong: " +
+        (if (wrong.isEmpty) "none" else wrong.mkString(", ")))
+      first.foreach(s => println(s"  $s"))
+      assert(wrong.isEmpty, s"hardware double differs from the JVM: ${wrong.mkString(", ")}; first: ${first.headOption.getOrElse("")}")
+    }
+  }
+
+  // ========================================================================
+  // Status item 190 -- gradual underflow, red before the fix
+  // ========================================================================
+  test("sub_massive_cancellation") {
+    // As the FCU: the left-shift count (6 bits) was taken as SIGNED, so a
+    // cancellation of 32 or more bits moved the exponent the wrong way.
+    compileFull().doSim(seed = 42) { dut =>
+      implicit val cd: ClockDomain = dut.clockDomain
+      cd.forkStimulus(10); SimTimeout(100000); initIo(dut); cd.waitSampling(5)
+      for (k <- Seq(31, 32, 40, 52)) {
+        val a = 1.0 + Math.pow(2, -k)
+        assertDouble(runDouble(dut, a, 1.0, DSUB), a - 1.0, s"(1 + 2^-$k) - 1")
+        assertDouble(runDouble(dut, a, -1.0, DADD), a + -1.0, s"(1 + 2^-$k) + -1")
+      }
+    }
+  }
+
+  test("subnormal_cases") {
+    compileFull().doSim(seed = 42) { dut =>
+      implicit val cd: ClockDomain = dut.clockDomain
+      cd.forkStimulus(10); SimTimeout(100000); initIo(dut); cd.waitSampling(5)
+      val minV = java.lang.Double.MIN_VALUE
+      val minN = java.lang.Double.MIN_NORMAL
+      // runDouble(dut, a, b, op) computes a op b.
+      assertBits32(runDouble(dut, minV, 0.0, DCMPL), int32Bits(1), "dcmpl(MIN_VALUE, 0)")
+      assertBits32(runDouble(dut, 0.0, minV, DCMPG), int32Bits(-1), "dcmpg(0, MIN_VALUE)")
+      assertDouble(runDouble(dut, minN, 0.5, DMUL), minN * 0.5, "MIN_NORMAL * 0.5")
+      assertDouble(runDouble(dut, minN, minV, DSUB), minN - minV, "MIN_NORMAL - MIN_VALUE")
+      assertDouble(runDouble(dut, minV, minV, DADD), minV + minV, "MIN_VALUE + MIN_VALUE")
+      val fMin = Float.MinPositiveValue
+      assertDouble(runSingle32(dut, floatBits(fMin), F2D), fMin.toDouble, "(double)Float.MIN_VALUE")
+      val d = 1.5e-40 // a float subnormal
+      assertBits32(runSingle64(dut, doubleBits(d), D2F), floatBits(d.toFloat), "d2f(1.5e-40)")
+      // 2.5 float-subnormal ulps plus a little: Java gives 3 ulps. The bits
+      // that make it MORE than a tie are shifted down below the float round
+      // bit by the underflow shift; ignored, it rounds to even, 2.
+      val nearTie = Math.scalb(2.5 + Math.pow(2, -20), -149)
+      assertBits32(runSingle64(dut, doubleBits(nearTie), D2F), floatBits(nearTie.toFloat), "d2f(2.5 ulp + e)")
+      val belowTie = Math.scalb(2.5 - Math.pow(2, -20), -149)
+      assertBits32(runSingle64(dut, doubleBits(belowTie), D2F), floatBits(belowTie.toFloat), "d2f(2.5 ulp - e)")
+    }
+  }
+
+  test("subnormal_differential_against_jvm") {
+    compileFull().doSim(seed = 42) { dut =>
+      implicit val cd: ClockDomain = dut.clockDomain
+      cd.forkStimulus(10); SimTimeout(200000000); initIo(dut); cd.waitSampling(5)
+      val rnd = new scala.util.Random(190)
+      def finiteNonZero(b: Long) = (b & 0x7FF0000000000000L) != 0x7FF0000000000000L && (b & 0x7FFFFFFFFFFFFFFFL) != 0
+      def withExp(e: Long) = (rnd.nextLong() & 0x800FFFFFFFFFFFFFL) | (e << 52)
+      def draw(): Long = {
+        var b = 0L
+        do {
+          b = rnd.nextInt(12) match {
+            case 0 | 1 | 2 | 3 => rnd.nextLong() & 0x800FFFFFFFFFFFFFL // subnormal
+            case 4 | 5 | 6 => withExp(1 + rnd.nextInt(60))              // small normal
+            case 7 => withExp(1023 - 30 + rnd.nextInt(60))              // around 1
+            case 8 | 9 => withExp(1023 - 150 + rnd.nextInt(30))         // float-subnormal range (d2f)
+            case _ => withExp(1900 + rnd.nextInt(146))                  // large
+          }
+        } while (!finiteNonZero(b))
+        b
+      }
+      def jd(b: Long) = java.lang.Double.longBitsToDouble(b)
+      def jb(d: Double) = java.lang.Double.doubleToRawLongBits(d)
+      def u(b: Long) = BigInt(b) & BigInt("FFFFFFFFFFFFFFFF", 16)
+      def u32(i: Int) = BigInt(i.toLong & 0xFFFFFFFFL)
+      def m32(x: BigInt) = x & BigInt("FFFFFFFF", 16)
+      def cmp(x: Double, y: Double, nan: Int) =
+        if (x.isNaN || y.isNaN) nan else if (x < y) -1 else if (x > y) 1 else 0
+      val wrong = scala.collection.mutable.LinkedHashMap[String, Int]().withDefaultValue(0)
+      val first = scala.collection.mutable.ArrayBuffer[String]()
+      def check(name: String, got: BigInt, want: BigInt, what: String, nanOk: Boolean = false): Unit = {
+        val bothNaN = nanOk && jd(got.toLong).isNaN && jd(want.toLong).isNaN
+        if (got != want && !bothNaN) {
+          wrong(name) += 1
+          if (first.size < 12) first += f"$name $what: want 0x$want%X got 0x$got%X"
+        }
+      }
+      val pairs = 3000
+      for (_ <- 0 until pairs) {
+        val a = draw(); val b = draw()
+        val what = f"0x$a%016X, 0x$b%016X"
+        check("dadd", runOp(dut, u(a), u(b), DADD), u(jb(jd(a) + jd(b))), what, nanOk = true)
+        check("dsub", runOp(dut, u(a), u(b), DSUB), u(jb(jd(a) - jd(b))), what, nanOk = true)
+        check("dmul", runOp(dut, u(a), u(b), DMUL), u(jb(jd(a) * jd(b))), what, nanOk = true)
+        check("ddiv", runOp(dut, u(a), u(b), DDIV), u(jb(jd(a) / jd(b))), what, nanOk = true)
+        check("dcmpl", m32(runOp(dut, u(a), u(b), DCMPL)), u32(cmp(jd(a), jd(b), -1)), what)
+        check("dcmpg", m32(runOp(dut, u(a), u(b), DCMPG)), u32(cmp(jd(a), jd(b), 1)), what)
+        check("d2i", m32(runSingle64(dut, u(a), D2I)), u32(jd(a).toInt), what)
+        check("d2l", runSingle64(dut, u(a), D2L), u(jd(a).toLong), what)
+        val f = java.lang.Float.floatToRawIntBits(jd(a).toFloat)
+        check("d2f", m32(runSingle64(dut, u(a), D2F)), u32(f), what)
+        var fb = 0
+        do fb = if (rnd.nextBoolean()) rnd.nextInt() & 0x807FFFFF else rnd.nextInt()
+        while ((fb & 0x7F800000) == 0x7F800000)
+        check("f2d", runSingle32(dut, u32(fb), F2D),
+          u(jb(java.lang.Float.intBitsToFloat(fb).toDouble)), f"0x$fb%08X")
+      }
+      println(s"[190] double subnormal differential: $pairs operand pairs, wrong: " +
         (if (wrong.isEmpty) "none" else wrong.mkString(", ")))
       first.foreach(s => println(s"  $s"))
       assert(wrong.isEmpty, s"hardware double differs from the JVM: ${wrong.mkString(", ")}; first: ${first.headOption.getOrElse("")}")

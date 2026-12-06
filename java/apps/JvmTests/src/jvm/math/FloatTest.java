@@ -60,6 +60,7 @@ public class FloatTest extends TestCase {
 		ok = ok && test_fcmp();
 		ok = ok && test_frem();
 		ok = ok && test_item184(16777216f, 1.07374182e9f, 1.0f, 0x1.8p-25f);
+		ok = ok && test_item190(Float.MIN_VALUE, 0x1.0p-126f);
 
 		return ok;
 	}
@@ -70,6 +71,35 @@ public class FloatTest extends TestCase {
 	 * 1 ulp high (1.0f - 0x1.8p-25f was 1.0f). Arguments, not literals, so
 	 * javac cannot fold them.
 	 */
+	/**
+	 * Status item 190. Gradual underflow, which the hardware float unit
+	 * flushed to zero: fcmpl(Float.MIN_VALUE, 0f) was 0 there, so the branch
+	 * below went the other way. And the software fcmpl/fcmpg returned the raw
+	 * difference of the bit patterns, not -1/0/1: javac only branches on the
+	 * sign, so it is checked on the routine itself.
+	 */
+	boolean test_item190(float minV, float minN) {
+		boolean ok = minV > 0f;
+		ok = ok && minN * 0.5f == 0x1.0p-127f;
+		ok = ok && minN - minV == 0x1.fffffcp-127f;
+		ok = ok && minV + minV == 0x1.0p-148f;
+		ok = ok && (double) minV == 0x1.0p-149;
+		ok = ok && (float) 0x1.8p-140 == 0x1.8p-140f;
+		// A cancellation of 16+ bits: the hardware's normalising left shift
+		// took its count as signed and gave 512.0 (found with item 190).
+		float a = 1.0f + 0x1.0p-23f * minN / minN;
+		ok = ok && a - 1.0f == 0x1.0p-23f;
+		ok = ok && (a + 0x1.0p-16f) - (1.0f + 0x1.0p-16f) == 0x1.0p-23f;
+		int one = Float.floatToRawIntBits(1.0f), two = Float.floatToRawIntBits(2.0f);
+		int m1 = Float.floatToRawIntBits(-1.0f), m2 = Float.floatToRawIntBits(-2.0f);
+		ok = ok && com.jopdesign.sys.SoftFloat32.float_cmpl(one, two) == -1;
+		ok = ok && com.jopdesign.sys.SoftFloat32.float_cmpl(two, one) == 1;
+		ok = ok && com.jopdesign.sys.SoftFloat32.float_cmpg(m1, m2) == 1;
+		ok = ok && com.jopdesign.sys.SoftFloat32.float_cmpg(m2, m1) == -1;
+		ok = ok && com.jopdesign.sys.SoftFloat32.float_cmpl(one, one) == 0;
+		return ok;
+	}
+
 	boolean test_item184(float p24, float p30, float one, float small) {
 		boolean ok = (int) p24 == 16777216;
 		ok = ok && (int) -p24 == -16777216;

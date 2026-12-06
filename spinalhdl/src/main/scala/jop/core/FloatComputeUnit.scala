@@ -15,7 +15,9 @@
   * Special value handling follows Java semantics:
   *   - NaN propagation, canonical NaN = 0x7FC00000
   *   - Inf arithmetic per JLS
-  *   - Subnormals flushed to zero (FTZ)
+  *   - Subnormals: gradual underflow, as Java requires (status item 190):
+  *     unpacked normalised (exponent below -126), results below -126
+  *     shifted into the subnormal range before rounding
   *   - F2I: truncate toward zero, clamp on overflow, 0 on NaN
   *   - FCMPL: NaN -> -1;  FCMPG: NaN -> +1
   *
@@ -109,10 +111,18 @@ case class FloatComputeUnit(config: FloatComputeUnitConfig = FloatComputeUnitCon
     val rawExp  = bits(30 downto 23).asUInt
     val rawFrac = bits(22 downto 0).asUInt
     sign := bits(31)
-    when(rawExp === 0) {
-      // Zero or subnormal -> flush to zero
+    when(rawExp === 0 && rawFrac === 0) {
       exp := S(0, 10 bits); mant := U(0, 26 bits)
       isZero := True; isInf := False; isNaN := False
+    } elsewhen (rawExp === 0) {
+      // Subnormal (status item 190): 0.frac x 2^-126. NORMALISE it, so every
+      // operation sees a hidden bit: with the leading 1 at fraction bit p,
+      // shift left by lz = 23 - p and take exponent -126 - lz (down to -149).
+      val f24 = U"1'b0" @@ rawFrac
+      val lz = clz24(f24)
+      exp := S(-126, 10 bits) - lz.resize(10 bits).asSInt
+      mant := ((f24 |<< lz).resize(24 bits) @@ U"2'b00")
+      isZero := False; isInf := False; isNaN := False
     } elsewhen (rawExp === 0xFF) {
       exp := S(255, 10 bits)
       mant := (U"1'b1" @@ rawFrac @@ U"2'b00").resized
@@ -168,6 +178,15 @@ case class FloatComputeUnit(config: FloatComputeUnitConfig = FloatComputeUnitCon
   // ========================================================================
   // CLZ helpers
   // ========================================================================
+  def clz24(v: UInt): UInt = {
+    val count = UInt(5 bits)
+    count := 24
+    for (i <- 0 to 23) {
+      when(v(i)) { count := U(23 - i, 5 bits) }
+    }
+    count
+  }
+
   def clz28(v: UInt): UInt = {
     val count = UInt(5 bits)
     count := 28
@@ -280,9 +299,12 @@ case class FloatComputeUnit(config: FloatComputeUnitConfig = FloatComputeUnitCon
         } elsewhen (aZero && bZero) {
           resultReg := toResult((aSign & bSign) ## B"31'x0"); state := State.DONE
         } elsewhen (aZero) {
-          resultReg := toResult(packFloat(bSign, bExp, bMant)); state := State.DONE
+          // x + 0 is x: return the operand's own bits (bSign is already
+          // flipped for fsub). Re-packing the unpacked value would have to
+          // denormalise a subnormal again (item 190).
+          resultReg := toResult(bSign ## opbReg(30 downto 0)); state := State.DONE
         } elsewhen (bZero) {
-          resultReg := toResult(packFloat(aSign, aExp, aMant)); state := State.DONE
+          resultReg := toResult(aSign ## opaReg(30 downto 0)); state := State.DONE
         } otherwise {
           // Pipeline stage 1: compute expDiff, register shift params → ADD_SHIFT
           val expDiff = (aExp - bExp).resize(10 bits)
@@ -396,7 +418,10 @@ case class FloatComputeUnit(config: FloatComputeUnitConfig = FloatComputeUnitCon
               .otherwise  { shAmt := lz - 2 }
             val shifted = (sum |<< shAmt).resize(28 bits)
             resMant := shifted(25 downto 0)
-            resExp := resExp - shAmt.asSInt.resize(10 bits)
+            // WIDEN, THEN sign: `shAmt.asSInt` read a count of 2^(n-1) or more as
+            // negative, so a large cancellation moved the exponent UP --
+            // (1 + 2^-23) - 1 gave 512.0 (found 2026-12-06, item 190's differential).
+            resExp := resExp - shAmt.resize(10 bits).asSInt
             state := State.ROUND
           }
         }
@@ -673,6 +698,19 @@ case class FloatComputeUnit(config: FloatComputeUnitConfig = FloatComputeUnitCon
     // ROUND (RNE) — inline packing to correctly extract fraction
     // ======================================================================
     is(State.ROUND) {
+     when(resExp < -126) {
+      // GRADUAL UNDERFLOW (status item 190). The result is below the normal
+      // range: shift it right into the subnormal range (exponent -126, hidden
+      // bit 0), the bits shifted out joining sticky, and come back to round.
+      // Only an underflowing result pays this cycle.
+      val d = (S(-126, 10 bits) - resExp).asUInt
+      val sh = UInt(5 bits)
+      when(d > 27) { sh := 27 } otherwise { sh := d.resize(5 bits) }
+      val lost = (resMant.resize(27 bits) & ((U(1, 27 bits) |<< sh) - 1)) =/= 0
+      resMant := (resMant |>> sh).resize(26 bits)
+      sticky := sticky | lost
+      resExp := S(-126, 10 bits)
+     } otherwise {
       // resMant: bit25=hidden, bits24..2=frac, bit1=guard, bit0=round
       val guard    = resMant(1)
       val roundBit = resMant(0)
@@ -705,12 +743,16 @@ case class FloatComputeUnit(config: FloatComputeUnitConfig = FloatComputeUnitCon
       val biasedExp = (finalExp + 127).resize(10 bits)
       when(biasedExp >= 255) {
         resultReg := toResult(resSign ## B"8'xFF" ## B"23'x0")  // overflow -> Inf
-      } elsewhen (biasedExp <= 0) {
-        resultReg := toResult(resSign ## B"31'x0")  // underflow -> zero (FTZ)
+      } elsewhen (finalExp === -126 && !rounded(23)) {
+        // A subnormal (item 190): exponent field 0, no hidden bit. Rounding
+        // up into the hidden bit took the branch below instead, as the
+        // smallest normal number.
+        resultReg := toResult(resSign ## B"8'x00" ## frac)
       } otherwise {
         resultReg := toResult(resSign ## biasedExp(7 downto 0).asBits ## frac)
       }
       state := State.DONE
+     }
     }
 
     // ======================================================================
