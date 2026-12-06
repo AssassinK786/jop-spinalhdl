@@ -13,9 +13,20 @@ public class DoubleArithmetic extends TestCase {
 		return "DoubleArith";
 	}
 
+	/**
+	 * Status item 184: dadd/dsub with differing signs rounded 1 ulp high in
+	 * hardware (1.0 - 0x1.8p-54 was 1.0). Arguments, so javac cannot fold.
+	 */
+	boolean item184(double one, double small) {
+		boolean ok = one - small == 0x1.fffffffffffffp-1;
+		ok = ok && one + -small == 0x1.fffffffffffffp-1;
+		ok = ok && small - one == -0x1.fffffffffffffp-1;
+		return ok;
+	}
+
 	public boolean test() {
 
-		boolean ok = true;
+		boolean ok = item184(1.0, 0x1.8p-54);
 
 		double a = 2.0;
 		double b = 3.0;

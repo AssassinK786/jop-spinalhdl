@@ -59,7 +59,25 @@ public class FloatTest extends TestCase {
 		ok = ok && test_fneg();
 		ok = ok && test_fcmp();
 		ok = ok && test_frem();
+		ok = ok && test_item184(16777216f, 1.07374182e9f, 1.0f, 0x1.8p-25f);
 
+		return ok;
+	}
+
+	/**
+	 * Status item 184: the hardware f2i shifted right for exponents 24..30
+	 * ((int)16777216f was 0), and fadd/fsub with differing signs rounded
+	 * 1 ulp high (1.0f - 0x1.8p-25f was 1.0f). Arguments, not literals, so
+	 * javac cannot fold them.
+	 */
+	boolean test_item184(float p24, float p30, float one, float small) {
+		boolean ok = (int) p24 == 16777216;
+		ok = ok && (int) -p24 == -16777216;
+		ok = ok && (int) p30 == 1073741824;
+		ok = ok && (int) (p30 + p30) == Integer.MAX_VALUE;
+		ok = ok && one - small == 0x1.fffffep-1f;
+		ok = ok && one + -small == 0x1.fffffep-1f;
+		ok = ok && small - one == -0x1.fffffep-1f;
 		return ok;
 	}
 

@@ -603,6 +603,82 @@ class DoubleComputeUnitTest extends AnyFunSuite {
   // ========================================================================
   // Config test: disabled ops don't block FSM
   // ========================================================================
+  // ========================================================================
+  // Status item 184 -- found by boundary review B14, red before the fix
+  // ========================================================================
+  test("add_mixed_sign_rounding") {
+    // The sticky bit was ORed in after the subtraction, and the left
+    // normalisation then rounded 1 ulp high: 1.0 - 0x1.8p-54 gave 1.0.
+    compileFull().doSim(seed = 42) { dut =>
+      implicit val cd: ClockDomain = dut.clockDomain
+      cd.forkStimulus(10); SimTimeout(100000); initIo(dut); cd.waitSampling(5)
+      val small = java.lang.Double.longBitsToDouble(0x3C98000000000000L) // 0x1.8p-54
+      // runDouble(dut, a, b, op) computes a op b.
+      assertDouble(runDouble(dut, 1.0, small, DSUB), 1.0 - small, "1.0 - 0x1.8p-54")
+      assertDouble(runDouble(dut, 1.0, -small, DADD), 1.0 + -small, "1.0 + -0x1.8p-54")
+      assertDouble(runDouble(dut, small, 1.0, DSUB), small - 1.0, "0x1.8p-54 - 1.0")
+    }
+  }
+
+  test("random_differential_against_jvm") {
+    // Every arithmetic and conversion op against the JVM, bit-exact, on
+    // normal operands with normal results -- subnormals are item 190.
+    compileFull().doSim(seed = 42) { dut =>
+      implicit val cd: ClockDomain = dut.clockDomain
+      cd.forkStimulus(10); SimTimeout(200000000); initIo(dut); cd.waitSampling(5)
+      val rnd = new scala.util.Random(184)
+      def normal(b: Long): Boolean = { val e = (b >>> 52) & 0x7FF; e != 0 && e != 0x7FF }
+      def normalF(b: Int): Boolean = { val e = (b >>> 23) & 0xFF; e != 0 && e != 0xFF }
+      def special(b: Long) = b == 0L || (b & 0x7FFFFFFFFFFFFFFFL) == 0x7FF0000000000000L
+      def randNormal(): Long = { var b = 0L; do b = rnd.nextLong() while (!normal(b)); b }
+      def near(a: Long): Long = {
+        val e = ((a >>> 52) & 0x7FF) + rnd.nextInt(121) - 60
+        if (e < 1 || e > 2046) randNormal()
+        else (rnd.nextLong() & 0x800FFFFFFFFFFFFFL) | (e << 52)
+      }
+      def jd(b: Long) = java.lang.Double.longBitsToDouble(b)
+      def jb(d: Double) = java.lang.Double.doubleToRawLongBits(d)
+      def u(b: Long) = BigInt(b) & BigInt("FFFFFFFFFFFFFFFF", 16)
+      val wrong = scala.collection.mutable.LinkedHashMap[String, Int]().withDefaultValue(0)
+      val first = scala.collection.mutable.ArrayBuffer[String]()
+      def check(name: String, got: BigInt, want: BigInt, what: String): Unit =
+        if (got != want) {
+          wrong(name) += 1
+          if (first.size < 12) first += f"$name $what: want 0x$want%X got 0x$got%X"
+        }
+      def m32(x: BigInt) = x & BigInt("FFFFFFFF", 16)
+      var n = 0
+      for (_ <- 0 until 3000) {
+        val a = randNormal()
+        val b = if (rnd.nextBoolean()) near(a) else randNormal()
+        val what = f"0x$a%016X, 0x$b%016X"
+        val sum = jb(jd(a) + jd(b)); val dif = jb(jd(a) - jd(b))
+        val prd = jb(jd(a) * jd(b)); val quo = jb(jd(a) / jd(b))
+        if (normal(sum) || special(sum)) check("dadd", runOp(dut, u(a), u(b), DADD), u(sum), what)
+        if (normal(dif) || special(dif)) check("dsub", runOp(dut, u(a), u(b), DSUB), u(dif), what)
+        if (normal(prd) || special(prd)) check("dmul", runOp(dut, u(a), u(b), DMUL), u(prd), what)
+        if (normal(quo) || special(quo)) check("ddiv", runOp(dut, u(a), u(b), DDIV), u(quo), what)
+        check("d2i", m32(runSingle64(dut, u(a), D2I)), BigInt(jd(a).toInt.toLong & 0xFFFFFFFFL), what)
+        check("d2l", runSingle64(dut, u(a), D2L), u(jd(a).toLong), what)
+        val f = java.lang.Float.floatToRawIntBits(jd(a).toFloat)
+        if (normalF(f) || (f & 0x7FFFFFFF) == 0x7F800000)
+          check("d2f", m32(runSingle64(dut, u(a), D2F)), BigInt(f.toLong & 0xFFFFFFFFL), what)
+        val i = rnd.nextInt() >> rnd.nextInt(32)
+        check("i2d", runSingle32(dut, BigInt(i.toLong & 0xFFFFFFFFL), I2D), u(jb(i.toDouble)), s"$i")
+        val l = rnd.nextLong() >> rnd.nextInt(64)
+        check("l2d", runSingle64(dut, u(l), L2D), u(jb(l.toDouble)), s"$l")
+        var fb = 0; do fb = rnd.nextInt() while (!normalF(fb))
+        check("f2d", runSingle32(dut, BigInt(fb.toLong & 0xFFFFFFFFL), F2D),
+          u(jb(java.lang.Float.intBitsToFloat(fb).toDouble)), f"0x$fb%08X")
+        n += 1
+      }
+      println(s"[184] double differential: $n operand pairs, wrong: " +
+        (if (wrong.isEmpty) "none" else wrong.mkString(", ")))
+      first.foreach(s => println(s"  $s"))
+      assert(wrong.isEmpty, s"hardware double differs from the JVM: ${wrong.mkString(", ")}; first: ${first.headOption.getOrElse("")}")
+    }
+  }
+
   test("minimal_config_compiles") {
     val minConfig = DoubleComputeUnitConfig(
       withAdd = false, withMul = false, withDiv = false,

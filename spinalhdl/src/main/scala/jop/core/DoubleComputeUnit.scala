@@ -349,7 +349,13 @@ case class DoubleComputeUnit(config: DoubleComputeUnitConfig = DoubleComputeUnit
       is(State.ADD_EXEC) {
         // Speculatively compute all results in parallel, register them.
         // This breaks the 57-bit compare -> 57-bit subtract critical path.
-        addDiffAB := addMantA - addMantB
+        // Status item 184: when B lost nonzero bits to the alignment shift
+        // (sticky), the true A - B is A - B - e, 0 < e < 1 LSB, and rounding
+        // A - B "plus a bit" came out 1 ulp high. Take the floor, A - B - 1,
+        // and keep sticky: that is exactly what guard/round/sticky rounding
+        // needs, also after ADD_NORM's left shift. Sticky is set only when B
+        // was shifted, so then A > B and the A - B result is the one selected.
+        addDiffAB := addMantA - addMantB - sticky.asUInt.resize(57 bits)
         addDiffBA := addMantB - addMantA
         addSumAB  := (addMantA + addMantB).resize(57 bits)
         addAgeB   := addMantA >= addMantB

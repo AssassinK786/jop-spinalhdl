@@ -430,6 +430,99 @@ class FloatComputeUnitTest extends AnyFunSuite {
   // ========================================================================
   // Config test: disabled ops don't block FSM
   // ========================================================================
+  // ========================================================================
+  // Status item 184 -- found by boundary review B14, red before the fix
+  // ========================================================================
+  test("f2i_exponents_24_to_30") {
+    // f2i shifted RIGHT by (23 - exp) mod 32 for exp 24..30, where it must
+    // shift left: (int)16777216f was 0.
+    compileFull().doSim(seed = 42) { dut =>
+      implicit val cd: ClockDomain = dut.clockDomain
+      cd.forkStimulus(10); SimTimeout(100000); initIo(dut); cd.waitSampling(5)
+      val cases = Seq(16777216f, -16777216f, 33554432f, 1.23456792e8f, -8.5e8f,
+        1.07374182e9f, 2.14748352e9f, -2.14748365e9f, 1.6777218e7f, 6.7108864e7f)
+      for (f <- cases)
+        assertBits(runFloat(dut, f, 0, F2I), int32Bits(f.toInt), s"f2i($f)")
+      // Saturation either side of the range.
+      assertBits(runFloat(dut, 2.14748365e9f, 0, F2I), int32Bits(Int.MaxValue), "f2i(2^31)")
+      assertBits(runFloat(dut, -2.14748365e9f, 0, F2I), int32Bits(Int.MinValue), "f2i(-2^31)")
+      assertBits(runFloat(dut, 1e20f, 0, F2I), int32Bits(Int.MaxValue), "f2i(1e20)")
+    }
+  }
+
+  test("add_mixed_sign_rounding") {
+    // The sticky bit was ORed in after the subtraction, and the left
+    // normalisation then rounded 1 ulp high: 1.0f - 0x1.8p-25f gave 1.0f.
+    compileFull().doSim(seed = 42) { dut =>
+      implicit val cd: ClockDomain = dut.clockDomain
+      cd.forkStimulus(10); SimTimeout(100000); initIo(dut); cd.waitSampling(5)
+      val small = java.lang.Float.intBitsToFloat(0x33400000) // 0x1.8p-25f
+      // runFloat(dut, a, b, FSUB) computes b - a.
+      assertFloat(runFloat(dut, small, 1.0f, FSUB), 1.0f - small, "1.0f - 0x1.8p-25f")
+      assertFloat(runFloat(dut, -small, 1.0f, FADD), 1.0f + -small, "1.0f + -0x1.8p-25f")
+      assertFloat(runFloat(dut, 1.0f, small, FSUB), small - 1.0f, "0x1.8p-25f - 1.0f")
+    }
+  }
+
+  test("random_differential_against_jvm") {
+    // Every arithmetic and conversion op against the JVM, bit-exact, on
+    // normal operands with normal results -- subnormals are item 190.
+    // Operand pairs are drawn near each other's exponent half the time, so
+    // add/sub cancel and round.
+    compileFull().doSim(seed = 42) { dut =>
+      implicit val cd: ClockDomain = dut.clockDomain
+      cd.forkStimulus(10); SimTimeout(100000000); initIo(dut); cd.waitSampling(5)
+      val rnd = new scala.util.Random(184)
+      def normal(b: Int): Boolean = { val e = (b >>> 23) & 0xFF; e != 0 && e != 0xFF }
+      def randNormal(): Int = {
+        var b = 0
+        do b = rnd.nextInt() while (!normal(b)); b
+      }
+      def near(a: Int): Int = {
+        val e = ((a >>> 23) & 0xFF) + rnd.nextInt(51) - 25
+        if (e < 1 || e > 254) randNormal()
+        else (rnd.nextInt() & 0x807FFFFF) | (e << 23)
+      }
+      def jf(b: Int) = java.lang.Float.intBitsToFloat(b)
+      def jb(f: Float) = java.lang.Float.floatToRawIntBits(f)
+      val wrong = scala.collection.mutable.LinkedHashMap[String, Int]().withDefaultValue(0)
+      val first = scala.collection.mutable.ArrayBuffer[String]()
+      def check(name: String, got: Long, want: Int, what: String): Unit = {
+        val w = want.toLong & 0xFFFFFFFFL
+        val ok = if (name == "f2i" || normal(want)) got == w else
+          (java.lang.Float.isNaN(jf(want)) && java.lang.Float.isNaN(jf(got.toInt))) || got == w
+        if (!ok) {
+          wrong(name) += 1
+          if (first.size < 12) first += f"$name $what: want 0x$w%08X got 0x$got%08X"
+        }
+      }
+      var n = 0
+      for (_ <- 0 until 6000) {
+        val a = randNormal()
+        val b = if (rnd.nextBoolean()) near(a) else randNormal()
+        // runFloat(dut, x, y, op) computes y op x.
+        val sum = jb(jf(a) + jf(b)); val dif = jb(jf(a) - jf(b))
+        val prd = jb(jf(a) * jf(b)); val quo = jb(jf(a) / jf(b))
+        if (normal(sum) || sum == 0 || (sum & 0x7FFFFFFF) == 0x7F800000)
+          check("fadd", runOp(dut, b, a, FADD), sum, f"0x$a%08X + 0x$b%08X")
+        if (normal(dif) || dif == 0 || (dif & 0x7FFFFFFF) == 0x7F800000)
+          check("fsub", runOp(dut, b, a, FSUB), dif, f"0x$a%08X - 0x$b%08X")
+        if (normal(prd) || (prd & 0x7FFFFFFF) == 0x7F800000)
+          check("fmul", runOp(dut, b, a, FMUL), prd, f"0x$a%08X * 0x$b%08X")
+        if (normal(quo) || (quo & 0x7FFFFFFF) == 0x7F800000)
+          check("fdiv", runOp(dut, b, a, FDIV), quo, f"0x$a%08X / 0x$b%08X")
+        check("f2i", runOp(dut, a, 0, F2I), jf(a).toInt, f"0x$a%08X")
+        val i = rnd.nextInt() >> rnd.nextInt(32)
+        check("i2f", runOp(dut, i, 0, I2F), jb(i.toFloat), s"$i")
+        n += 1
+      }
+      println(s"[184] float differential: $n operand pairs, wrong: " +
+        (if (wrong.isEmpty) "none" else wrong.mkString(", ")))
+      first.foreach(s => println(s"  $s"))
+      assert(wrong.isEmpty, s"hardware float differs from the JVM: ${wrong.mkString(", ")}; first: ${first.headOption.getOrElse("")}")
+    }
+  }
+
   test("minimal_config_compiles") {
     val minConfig = FloatComputeUnitConfig(
       withAdd = false, withMul = false, withDiv = false,

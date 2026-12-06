@@ -334,7 +334,15 @@ case class FloatComputeUnit(config: FloatComputeUnitConfig = FloatComputeUnitCon
         val sumWide = UInt(28 bits)
         when(addIsSubOp) {
           when(addMantA >= addMantB) {
-            sumWide := addMantA - addMantB
+            // Status item 184: B lost nonzero bits to the alignment shift
+            // (sticky), so the true difference is A - B - e, 0 < e < 1 LSB.
+            // A - B alone, then rounded as "A - B and a bit more", came out
+            // 1 ulp high. Take the floor, A - B - 1, and keep sticky set: the
+            // value is then floor + (something in (0, 1)), exactly what
+            // guard/round/sticky rounding needs, also after ADD_NORM's
+            // left shift. Sticky is set only when B was shifted, so A > B
+            // here and the subtraction cannot underflow.
+            sumWide := addMantA - addMantB - sticky.asUInt.resize(28 bits)
           } otherwise {
             sumWide := addMantB - addMantA
             resSign := !resSign
@@ -585,9 +593,17 @@ case class FloatComputeUnit(config: FloatComputeUnitConfig = FloatComputeUnitCon
             // |value| < 1 -> truncate to 0
             resultReg := U(0, 64 bits); state := State.DONE
           } otherwise {
-            // 0 <= exp <= 30: integer = mant24 >> (23 - exp)
-            val shR = (S(23, 10 bits) - aExp).asUInt.resize(5 bits)
-            val intVal = (mant24 |>> shR).resize(32 bits)
+            // 0 <= exp <= 30: integer = mant24 * 2^(exp - 23). Right for
+            // exp <= 23, LEFT for 24..30 -- status item 184: one right shift by
+            // (23 - exp) mod 32 gave (int)16777216f = 0.
+            val intVal = UInt(32 bits)
+            when(aExp > 23) {
+              val shL = (aExp - 23).asUInt.resize(3 bits)
+              intVal := (mant24.resize(32 bits) |<< shL).resize(32 bits)
+            } otherwise {
+              val shR = (S(23, 10 bits) - aExp).asUInt.resize(5 bits)
+              intVal := (mant24 |>> shR).resize(32 bits)
+            }
             when(aSign) {
               resultReg := (-intVal.asSInt).asBits.asUInt.resize(64)
             } otherwise {
