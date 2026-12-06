@@ -775,32 +775,44 @@ jobs:
             exit 1
           fi
 
-      # A DEEPER STACK WITHOUT A CACHE (item 197): `stack=<words>` sets the
-      # stack RAM's size. SpOvWrap at 512 words: one call with 31 locals made
+      # A DEEPER STACK WITHOUT A CACHE (item 197): 512 words is the default,
+      # `stack=<words>` sets another size. SpOvWrap at 512 words: one call with 31 locals made
       # just under the overflow limit must be REPORTED (the 64-word margin holds
       # the invoke's one-step jump; 16 let SP wrap into the microcode scratch and
       # hang). DeepAll at 2048 words: the deep-stack suite, which needs ~1000
       # words, passes with no stack cache at all.
-      - name: Build SpOvWrap (512) and DeepAll (2048) for a deep non-cache stack
+      - name: Build SpOvWrap, SmpGcTest (default 512) and DeepAll (2048) for a deep non-cache stack
         if: matrix.app == 'DeepAll'
         env:
           TARGET_JDK_HOME: ${{ steps.jdk8.outputs.path }}
         run: |
-          make -C java JOP_PRESET="ep4cgx150Serial stack=512" runtime
-          make -C java/apps/JvmTests APP_NAME=SpOvWrap JOP_PRESET="ep4cgx150Serial stack=512"
+          make -C java JOP_PRESET=ep4cgx150Serial runtime
+          make -C java/apps/JvmTests APP_NAME=SpOvWrap JOP_PRESET=ep4cgx150Serial
+          make -C java/apps/SmpGcTest JOP_PRESET=ep4cgx150Serial
           make -C java JOP_PRESET="ep4cgx150Serial stack=2048" runtime
           make -C java/apps/JvmTests APP_NAME=DeepAll JOP_PRESET="ep4cgx150Serial stack=2048"
-          ls -l build/ep4cgx150Serial-stack512/java/apps/JvmTests/SpOvWrap.jop \
+          ls -l build/ep4cgx150Serial/java/apps/JvmTests/SpOvWrap.jop \
+                build/ep4cgx150Serial/java/apps/SmpGcTest/SmpGcTest.jop \
                 build/ep4cgx150Serial-stack2048/java/apps/JvmTests/DeepAll.jop
 
-      - name: Run SpOvWrap (512 words) and DeepAll (2048 words), no stack cache
+      - name: Run SpOvWrap, SmpGcTest STACKROOT (512 words) and DeepAll (2048 words), no stack cache
         if: matrix.app == 'DeepAll'
         run: |
-          sbt -J-Xmx4g --no-colors "Test/runMain jop.system.JopJvmTestsBramSim JvmTests SpOvWrap stack=512" 2>&1 \
+          sbt -J-Xmx4g --no-colors "Test/runMain jop.system.JopJvmTestsBramSim JvmTests SpOvWrap" 2>&1 \
             | sed -r 's/\x1B\[[0-9;]*[mK]//g' | tee spovwrap.log
           if ! grep -q 'PASS: StackOverflowError reported' spovwrap.log; then
             echo "::error::SpOvWrap: a large frame near the limit was not reported as a stack overflow (item 197)"
             grep -E 'SpOvWrap|BigFrame|Uncaught|FAIL' spovwrap.log || tail -40 spovwrap.log
+            exit 1
+          fi
+          # Two cores, no stack cache: core 1 holds the only reference to an
+          # object ABOVE word 256 of its stack while core 0 collects. With an
+          # 8-bit cross-core root index this was STACKROOT LOST (item 197).
+          sbt -J-Xmx4g --no-colors "Test/runMain jop.system.JopIhluGcBramSim" 2>&1 \
+            | sed -r 's/\x1B\[[0-9;]*[mK]//g' | tee smpgc512.log
+          if ! grep -q '^\[info\] PASS: 2 cores' smpgc512.log && ! grep -q '^PASS: 2 cores' smpgc512.log; then
+            echo "::error::SmpGcTest on two non-cache cores: a deep stack root was lost, or the run failed"
+            grep -a -E 'STACKROOT|FAIL|SMPGC' smpgc512.log | tail -20 || tail -40 smpgc512.log
             exit 1
           fi
           sbt -J-Xmx4g --no-colors "Test/runMain jop.system.JopJvmTestsBramSim JvmTests DeepAll stack=2048" 2>&1 \

@@ -1892,8 +1892,14 @@ public class GC {
 	public static int otherRootYoung;   // ...and point into the nursery
 	public static int otherRootCalls;
 
+	/**
+	 * IO_ROOT_SEL: index bits 7..0 in 7..0, core in 11..8, what in 13..12,
+	 * index bits 15..8 in 21..14 -- the stack RAM can be 512+ words with no
+	 * stack cache (item 197); an 8-bit index read it modulo 256.
+	 */
 	public static int rootRead(int core, int what, int index) {
-		Native.wr((core << 8) | what | (index & 0xff), Const.IO_ROOT_SEL);
+		Native.wr((core << 8) | what | (index & 0xff) | ((index & 0xff00) << 6),
+				Const.IO_ROOT_SEL);
 		return Native.rd(Const.IO_ROOT_DATA);
 	}
 

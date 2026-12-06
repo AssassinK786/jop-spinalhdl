@@ -137,7 +137,7 @@ case class JopCore(
     // harness to tie them off. Fifteen of them already tie off debugRamAddr;
     // adding a second such obligation broke all three CI sims at ELABORATION
     // time, which `compile Test/compile` does not catch.
-    val rootSel   = (config.cpuCnt > 1) generate (out Bits(14 bits))
+    val rootSel   = (config.cpuCnt > 1) generate (out Bits(22 bits))
     val rootData  = (config.cpuCnt > 1) generate (in Bits(32 bits))
     // Top-of-stack registers of THIS core, readable by a collector on another
     // core. Not in stack RAM, so a root scan that ignores them loses objects.

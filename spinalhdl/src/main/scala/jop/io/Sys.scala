@@ -84,14 +84,17 @@ case class Sys(clkFreq: HertzNumber, cpuId: Int = 0, cpuCnt: Int = 1, numIoInt: 
     //
     // `rootSel` is written once to choose what to look at, then `rootData`
     // reads it back:
-    //   bits  7..0  index (stack RAM word address)
+    //   bits  7..0  index bits 7..0 (stack RAM word address)
     //   bits 11..8  target core id
     //   bits 13..12 what: 0 = stack word at index, 1 = SP, 2 = A, 3 = B
+    //   bits 21..14 index bits 15..8 -- a stack RAM of 512+ words with no
+    //               stack cache (item 197); an 8-bit index read it modulo 256
+    //               and the collector lost core 1's deep roots (STACKROOT LOST)
     //
     // A and B matter as much as the stack: JOP keeps top-of-stack in those two
     // registers, so a freshly allocated handle sits in `a` before it ever
     // reaches RAM. Reading only the stack would look correct and still lose it.
-    val rootSel  = out Bits(14 bits)
+    val rootSel  = out Bits(22 bits)
     val rootData = in Bits(32 bits)
   }
 
@@ -293,7 +296,7 @@ case class Sys(clkFreq: HertzNumber, cpuId: Int = 0, cpuCnt: Int = 1, numIoInt: 
   val gcHaltReg = Reg(Bool()) init(False)
 
   /** Cross-core root selector; see io.rootSel. */
-  val rootSelReg = Reg(Bits(14 bits)) init(0)
+  val rootSelReg = Reg(Bits(22 bits)) init(0)
 
   // Clear one-cycle pulse by default
   lockReqPulseReg := False
@@ -523,7 +526,7 @@ case class Sys(clkFreq: HertzNumber, cpuId: Int = 0, cpuCnt: Int = 1, numIoInt: 
       } }
       is(13) { gcHaltReg := io.wrData(0) }                // IO_GC_HALT
       // Reg 14's WRITE direction is free — its read side is IO_MEM_SIZE.
-      is(14) { rootSelReg := io.wrData(13 downto 0) }    // IO_ROOT_SEL
+      is(14) { rootSelReg := io.wrData(21 downto 0) }    // IO_ROOT_SEL
     }
   }
 

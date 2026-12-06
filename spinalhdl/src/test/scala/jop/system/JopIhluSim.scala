@@ -20,7 +20,8 @@ case class JopIhluTestHarness(
   romInit: Seq[BigInt],
   ramInit: Seq[BigInt],
   mainMemInit: Seq[BigInt],
-  memSize: Int = 128 * 1024
+  memSize: Int = 128 * 1024,
+  ramWidth: Option[Int] = None   // stack RAM size override (`stack=`, item 197)
 ) extends Component {
   require(cpuCnt >= 2)
 
@@ -40,7 +41,7 @@ case class JopIhluTestHarness(
     memConfig = JopMemoryConfig(mainMemSize = memSize,
       hasCardTable = true, cardTableBudgetBytes = 16 * 1024),
     useCmpSync = false
-  )
+  ).copy(ramWidth = ramWidth.getOrElse(JopCoreConfig().ramWidth))
 
   val io = new Bundle {
     val pc  = out Vec(UInt(harnessCfg.pcWidth bits), cpuCnt)
@@ -317,6 +318,13 @@ object JopIhluNCoreHelloWorldSim extends App {
  */
 object JopIhluGcBramSim extends App {
   val cpuCnt = 2
+  // Optional `stack=<words>`: the stack RAM size, for the core AND the image
+  // (built with JOP_PRESET="ep4cgx150Serial stack=N"). At 512+ SmpGcTest's
+  // STACKROOT probe runs ABOVE word 256 of core 1's stack (item 197).
+  val presetArgs: Seq[String] = args.toSeq.filter(_.startsWith("stack="))
+  val stackRamWidth: Option[Int] = presetArgs.headOption.map { a =>
+    jop.config.StackOverride(jop.config.JopConfig.ep4cgx150Serial, a.substring(6)).system.coreConfig.ramWidth
+  }
 
   // SmpGcTest, not HelloWorld. This sim used to load a SINGLE-CORE app, so core
   // 1 parked in the boot-wait loop and IHLU was never exercised at all —
@@ -324,7 +332,8 @@ object JopIhluGcBramSim extends App {
   // could not fail for the reason it exists, which is current-status item 2.
   // SmpGcTest is the multi-core allocating workload item 1 needed; reusing it
   // here is what makes this sim mean something.
-  val jopFilePath = jop.utils.SimApp.jop("SmpGcTest", "SmpGcTest")
+  val jopFilePath =
+    s"${jop.generate.BuildLayout.default.javaDir(jop.utils.SimApp.defaultPreset, presetArgs)}/apps/SmpGcTest/SmpGcTest.jop"
   val romFilePath = MicrocodePaths.simulationRom
   val ramFilePath = MicrocodePaths.simulationRam
   val logFilePath = "build/sim-logs/ihlu_gc_bram_simulation.log"
@@ -341,7 +350,7 @@ object JopIhluGcBramSim extends App {
   val run = TestHistory.startRun("JopIhluGcBramSim", "sim-verilator", jopFilePath, romFilePath, ramFilePath)
 
   JopSimDefaults.config
-    .compile(JopIhluTestHarness(cpuCnt, romData, ramData, mainMemData))
+    .compile(JopIhluTestHarness(cpuCnt, romData, ramData, mainMemData, ramWidth = stackRamWidth))
     .doSim { dut =>
       val log = { new java.io.File(logFilePath).getParentFile.mkdirs(); new PrintWriter(logFilePath) }
       var uartOutput = new StringBuilder
@@ -426,6 +435,20 @@ object JopIhluGcBramSim extends App {
       // into them, so a non-zero N is proof the second core executed — which is
       // exactly what the old HelloWorld payload could never demonstrate. A
       // passing run with verified=0 is the vacuous outcome this sim had before.
+      // The cross-core STACK scan (STACKROOT): core 1 holds the only reference
+      // to an object on its stack while core 0 collects. Above 256 words this
+      // is where an 8-bit root index loses it (item 197).
+      if (out.contains("STACKROOT") && out.contains(" LOST ")) {
+        run.finish("FAIL", "STACKROOT LOST: core 1's stack root was not seen by the collector")
+        println("FAIL: STACKROOT LOST -- the collector did not see the reference on core 1's stack")
+        System.exit(1)
+      }
+      if (!out.contains("OK (other core's stack IS scanned)")) {
+        run.finish("FAIL", "STACKROOT probe never reported OK")
+        println("FAIL: STACKROOT probe never reported OK")
+        System.exit(1)
+      }
+
       val verified = """verified (\d+)""".r.findFirstMatchIn(out).map(_.group(1).toInt).getOrElse(0)
       if (verified == 0) {
         run.finish("FAIL", "verified=0 — the second core never published")

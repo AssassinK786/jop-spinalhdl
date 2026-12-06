@@ -23,10 +23,16 @@ class StackDepthTest extends AnyFunSuite {
     spec.fold(base)(s => StackOverride(base, s)).system.coreConfig
   }
 
-  test("the default stack is unchanged: 256 words, threshold 239") {
+  test("the default stack is 512 words with a 64-word margin (item 197)") {
     val c = core(None)
-    assert(c.ramWidth == 8)
-    assert(c.stackConfig.stackOverflowThreshold == 239)
+    assert(c.ramWidth == 9)
+    assert(c.stackConfig.stackOverflowThreshold == 511 - 64)
+    assert(c.stackConfig.overflowMargin >= MaxInvokeJump)
+  }
+
+  test("stack=256 restores the original JOP stack, and its 16-word margin") {
+    assert(core(Some("256")).ramWidth == 8)
+    assert(core(Some("256")).stackConfig.stackOverflowThreshold == 239)
   }
 
   test("stack=512 and stack=1024 take a 64-word margin") {
@@ -59,7 +65,10 @@ class StackDepthTest extends AnyFunSuite {
     val k512 = const("stack=512")
     assert(k512.contains("STACK_SIZE = 512;"), k512)
     assert(k512.contains("STACK_LIMIT = 447;"), k512)
-    val k256 = const()
+    val kDef = const()
+    assert(kDef.contains("STACK_SIZE = 512;"))
+    assert(kDef.contains("STACK_LIMIT = 447;"))
+    val k256 = const("stack=256")
     assert(k256.contains("STACK_SIZE = 256;"))
     assert(k256.contains("STACK_LIMIT = 239;"))
   }

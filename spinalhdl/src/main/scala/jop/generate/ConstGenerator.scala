@@ -136,7 +136,8 @@ object ConstGenerator {
     // thread cost 261,888 bytes and could not be constructed on a BRAM build.
     // SP can reach: the one stack RAM without a cache; scratch plus this
     // core's spill region with one, past which the hardware faults.
-    val scRamWidth = scSys.map(s => config.builtCoreConfig(s, s.coreConfig).ramWidth).getOrElse(8)
+    val scRamWidth = scSys.map(s => config.builtCoreConfig(s, s.coreConfig).ramWidth)
+      .getOrElse(jop.config.JopCoreConfig().ramWidth)
     require(!scOn || scWords > 0,
       "a stack cache with no spill region has no edge, so no thread save area can be sized")
     val stackSize = if (scOn) 64 + scWords else 1 << scRamWidth
@@ -145,7 +146,7 @@ object ConstGenerator {
     val scStack = scSys.map(s => config.builtCoreConfig(s, s.coreConfig).stackConfig)
     val stackLimit =
       if (scOn) 64 + scWords - scStack.flatMap(_.cacheConfig).map(_.overflowHeadroom).getOrElse(128)
-      else scStack.map(_.stackOverflowThreshold).getOrElse(255 - 16)
+      else scStack.getOrElse(jop.config.JopCoreConfig().stackConfig).stackOverflowThreshold
 
     val hasEth = config.systems.exists(_.hasDevice(DeviceType.Ethernet))
     // What EthDriver needs to know about the PHY. A board whose PHY address is
@@ -430,6 +431,7 @@ object ConstGenerator {
          |	 *   bits  7..0  index (stack RAM word address)
          |	 *   bits 11..8  target core id
          |	 *   bits 13..12 what: 0 = stack word, 1 = SP, 2 = A, 3 = B
+         |	 *   bits 21..14 index bits 15..8 (a 512+ word stack, item 197)
          |	 */
          |	public static final int IO_ROOT_SEL  = IO_BASE + ${ioOffset(JopIoSpace.SYS_BASE + 14)};
          |	public static final int IO_ROOT_DATA = IO_BASE + ${ioOffset(JopIoSpace.SYS_BASE + 13)};

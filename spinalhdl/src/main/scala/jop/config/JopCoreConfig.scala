@@ -351,7 +351,12 @@ object BytecodeConfig {
  * @param pcWidth      Microcode PC width (12 bits = 4K ROM)
  * @param instrWidth   Microcode instruction width (10 bits)
  * @param jpcWidth     Java PC width (13 bits = 8KB bytecode cache)
- * @param ramWidth     Stack RAM address width (8 bits = 256 entries)
+ * @param ramWidth     Stack RAM address width: 9 = 512 entries, the default
+ *                     since 2026-12-06 (item 197) -- 384 usable words with a
+ *                     64-word overflow margin, against 176 with 8 and 16. One
+ *                     block RAM on Xilinx and ECP5; 2 M9Ks on Cyclone IV (+1,
+ *                     no timing cost measured on the A-E115FB). `stack=256`
+ *                     restores the original.
  * @param blockBits    Method cache block bits (6 = 64 blocks in JBC RAM)
  * @param memConfig    Memory subsystem configuration
  * @param supersetJumpTable  Superset jump table (all HW handlers present). Patched by resolveJumpTable().
@@ -379,7 +384,7 @@ case class JopCoreConfig(
   // Wukong's WNS is unchanged at -0.376 ns on its pre-existing sdram_DQ path.
   // It costs BRAM -- 8 KB of JBC RAM per CORE, so an SMP build pays per core.
   jpcWidth:     Int              = 13,
-  ramWidth:     Int              = 8,
+  ramWidth:     Int              = 9,
   stackOverflowMarginOverride: Option[Int] = None,
   blockBits:    Int              = 6,   // 64 blocks -- see jpcWidth above
   /** Cap the linker's method-size limit BELOW what this hardware could run.

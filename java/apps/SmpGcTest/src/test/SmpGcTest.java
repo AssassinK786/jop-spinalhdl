@@ -963,6 +963,53 @@ public class SmpGcTest {
 		y = null;
 	}
 
+	/** Probe frames deeper than this word of core 1's stack, when DEEP_PROBE. */
+	static final int DEEP_PROBE_SP = 300;
+	static final boolean DEEP_PROBE = Const.STACK_CACHE == 0 && Const.STACK_SIZE > 256
+			&& Const.STACK_LIMIT > DEEP_PROBE_SP + 40;
+
+	/** Recurse until SP is past DEEP_PROBE_SP, then run the probe there. */
+	static int stackProbeDeep(int d) {
+		if (Native.getSP() < DEEP_PROBE_SP) return stackProbeDeep(d + 1) + 1;
+		stackProbe();
+		return 0;
+	}
+
+	/** Core 1's half of the STACKROOT probe: hold the only reference to a
+	 * Young on this frame while core 0 collects. */
+	static void stackProbe() {
+		Young probe = new Young();
+		pubStep[1] = 12;
+		probe.magic = STACK_PROBE_MAGIC;
+		// Publish this core's own view so core 0 can compare: if core 0
+		// cannot find this exact handle anywhere in the 256-word RAM, the
+		// address space or the read path is wrong; if it finds it above the
+		// SP core 0 reads, the SP is wrong.
+		stackProbeSp = Native.getSP();
+		pubStep[1] = 13;
+		stackProbeHandle = Native.toInt(probe);
+		pubStep[1] = 14;
+		stackProbeReady = 1;
+		pubStep[1] = 15;
+		while (stackProbeGcDone == 0) { }   // reference lives ONLY here
+		// Read the SAME handle three ways before dropping the reference:
+		//   rdMem(h + OFF_*)  raw handle words
+		//   rdMem(H[OFF_PTR]) raw data word, wherever the handle now points
+		//   probe.magic       the getfield path, through the object cache
+		// raw disagreeing with field => the cache is stale.
+		// both agreeing but differing from core 0 => the handle words are stale.
+		// all three agreeing with core 0 => the object really was lost, and the
+		// fault is in the collector, not in coherence.
+		int h = stackProbeHandle;
+		stackProbeC1Ptr   = Native.rdMem(h + GC.OFF_PTR);
+		stackProbeC1Space = Native.rdMem(h + GC.OFF_SPACE);
+		stackProbeC1Type  = Native.rdMem(h + GC.OFF_TYPE);
+		stackProbeC1Raw   = stackProbeC1Ptr != 0 ? Native.rdMem(stackProbeC1Ptr) : -1;
+		stackProbeMagic = probe.magic;
+		stackProbeDone = 1;
+		probe = null;
+	}
+
 	/**
 	 * Publisher core. Each takes a DISJOINT slice of the holders — two cores
 	 * writing the same holder would make a lost object ambiguous (whose store
@@ -977,36 +1024,10 @@ public class SmpGcTest {
 		// cannot be confused with publishOne's 1..5.
 		pubStep[id] = 11;
 		if (id == 1) {
-			Young probe = new Young();
-			pubStep[id] = 12;
-			probe.magic = STACK_PROBE_MAGIC;
-			// Publish this core's own view so core 0 can compare: if core 0
-			// cannot find this exact handle anywhere in the 256-word RAM, the
-			// address space or the read path is wrong; if it finds it above the
-			// SP core 0 reads, the SP is wrong.
-			stackProbeSp = Native.getSP();
-			pubStep[id] = 13;
-			stackProbeHandle = Native.toInt(probe);
-			pubStep[id] = 14;
-			stackProbeReady = 1;
-			pubStep[id] = 15;
-			while (stackProbeGcDone == 0) { }   // reference lives ONLY here
-			// Read the SAME handle three ways before dropping the reference:
-			//   rdMem(h + OFF_*)  raw handle words
-			//   rdMem(H[OFF_PTR]) raw data word, wherever the handle now points
-			//   probe.magic       the getfield path, through the object cache
-			// raw disagreeing with field => the cache is stale.
-			// both agreeing but differing from core 0 => the handle words are stale.
-			// all three agreeing with core 0 => the object really was lost, and the
-			// fault is in the collector, not in coherence.
-			int h = stackProbeHandle;
-			stackProbeC1Ptr   = Native.rdMem(h + GC.OFF_PTR);
-			stackProbeC1Space = Native.rdMem(h + GC.OFF_SPACE);
-			stackProbeC1Type  = Native.rdMem(h + GC.OFF_TYPE);
-			stackProbeC1Raw   = stackProbeC1Ptr != 0 ? Native.rdMem(stackProbeC1Ptr) : -1;
-			stackProbeMagic = probe.magic;
-			stackProbeDone = 1;
-			probe = null;
+			// DEEP when the stack RAM is bigger than 256 words and has no cache: the
+			// reference then sits ABOVE word 256 of core 1's stack, where an 8-bit
+			// cross-core root index cannot reach it (item 197).
+			if (DEEP_PROBE) stackProbeDeep(0); else stackProbe();
 		}
 		int round = 0;
 		while (true) {

@@ -49,7 +49,7 @@ case class JopCluster(
   perCoreConfigs: Option[Seq[JopCoreConfig]] = None
 ) extends Component {
   require(cpuCnt >= 1, "cpuCnt must be at least 1")
-  // THE CROSS-CORE ROOT PORT SETS THE CEILING. `Sys.rootSel` is 14 bits and the
+  // THE CROSS-CORE ROOT PORT SETS THE CEILING. `Sys.rootSel` is 22 bits and the
   // target field is bits 11..8 -- four bits, so 16 addressable cores. Past that
   // the field aliases: a collector asking for core 16's stack reads core 0's,
   // silently and with no way to notice, which would hand the GC another core's
@@ -57,15 +57,12 @@ case class JopCluster(
   // `cpuCnt <= N` guard was standing in for; it belongs here, where it is
   // checked at elaboration rather than assumed at runtime. Raising it means
   // widening rootSel and the decode in the root mux below.
-  // THE SAME PORT SETS THE STACK DEPTH ON A MULTI-CORE CLUSTER. Its index field
-  // is bits 7..0 and GC.rootRead masks `index & 0xff`, so with no stack cache
-  // a stack RAM above 256 words (`stack=512`, item 197) would be read modulo
-  // 256 by the collector: roots past word 255 missed, live objects collected.
-  // A stack cache is read from its spill region instead, so it is not limited.
-  require(cpuCnt == 1 || baseConfig.ramWidth <= 8 || baseConfig.useStackCache,
-    s"a ${1 << baseConfig.ramWidth}-word stack RAM on $cpuCnt cores: the cross-core GC " +
-    "root port's index is 8 bits (Sys.rootSel(7 downto 0)), so the collector " +
-    "would miss every root above word 255. Widen rootSel first.")
+  // THE SAME PORT BOUNDS THE STACK DEPTH ON A MULTI-CORE CLUSTER. Its index is
+  // 16 bits, rootSel(21 downto 14) ## rootSel(7 downto 0). It was 8, and with a
+  // 512-word stack the collector read core 1's stack modulo 256 and collected
+  // an object held only above word 255 (SmpGcTest STACKROOT LOST, item 197).
+  require(baseConfig.ramWidth <= 16,
+    s"ramWidth ${baseConfig.ramWidth}: the cross-core GC root index is 16 bits")
   require(cpuCnt <= 16,
     s"cpuCnt = $cpuCnt exceeds 16: the cross-core GC root port's target field " +
     "is 4 bits (Sys.rootSel(11 downto 8)), so cores above 15 alias onto lower " +
@@ -762,13 +759,15 @@ case class JopCluster(
   // every CI sim is single-core, where only the default ran.
     // gcRootRamAddr is DECLARED above the debug controller; see there.
   for (t <- 0 until cpuCnt) {
-    var a = U(0, 8 bits)
+    val rw = baseConfig.ramWidth
+    var a = U(0, rw bits)
     if (cpuCnt > 1) for (r <- 0 until cpuCnt if r != t) {
       val sel = cores(r).io.rootSel
       val hit = sel(11 downto 8).asUInt === U(t, 4 bits)
-      a = a | Mux(hit, sel(7 downto 0).asUInt, U(0, 8 bits))
+      val idx = (sel(21 downto 14) ## sel(7 downto 0)).asUInt.resize(rw bits)
+      a = a | Mux(hit, idx, U(0, rw bits))
     }
-    gcRootRamAddr(t) := a.resized
+    gcRootRamAddr(t) := a
   }
   if (cpuCnt > 1) for (r <- 0 until cpuCnt) {
     val sel  = cores(r).io.rootSel
