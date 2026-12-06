@@ -40,7 +40,7 @@ correctness defects, then capability gaps, then performance. A broken capability
 nothing depends on ranks below a measurement that could mislead someone.
 
 1. **[#178](#item-178)** — The JOP cluster carrier (four i9+ on one board, linked by a mesh) is not made yet: one bitstream serves all four sockets, taking its straps and its UART pins from the PCB's tables, and builds clean in Vivado; the PCB netlist matches pin plan v2, and in the layout each link's lines match in length to 1.1 mm. XDC fixes go back to its designer, and bank VCCO, the speed grade, the ETH1 LED pins, the Ethernet pairs' impedance and what the modules' flash holds stay open. Ranked here because the plan has to settle before the board is made
-2. **[#197](#item-197)** — Without a stack cache, ONE call to a method with 18+ locals made with SP just under the limit wraps the 8-bit SP into the microcode scratch (0-63): no StackOverflowError, the program hangs. The 16-word margin is smaller than one invoke's 31-word jump. `stack=512`/`1024`/`2048` (64-word margin) is green, DeepAll 4/4 at 2048; still open: the default 256's margin, a wider GC root port for multi-core, board builds
+2. **[#197](#item-197)** — Without a stack cache, ONE call to a method with 18+ locals made with SP just under the limit wraps the 8-bit SP into the microcode scratch (0-63): no StackOverflowError, the program hangs. The 16-word margin is smaller than one invoke's 31-word jump. `stack=512`/`1024`/`2048` (64-word margin) is green, DeepAll 4/4 at 2048; A-E115FB `stack=512`: DoAll 3/3 on hardware, +1 M9K, no timing cost; still open: the default 256's margin, a wider GC root port for multi-core
 3. **[#195](#item-195)** — On a stack-cache core an AR-addressed stack access (`Native.rdIntMem`/`wrIntMem`) past the spill region raises `spOv`, but the program then HANGS instead of throwing StackOverflowError -- seen in simulation with no overflow before it; found closing 185
 4. **[#189](#item-189)** — JopSim does not model the board: every exception becomes IllegalMonitorStateException (wrong handler slot since February), DoAll fails at test 5, classic GC only, wall-clock µs, reversed priority, no locking. The counts behind items 179, 54 and 55 measure the classic collector
 5. **[#187](#item-187)** — The µs counter truncates a non-integer MHz clock: 0.74 % fast on the 6-core DDR3 profile; the prescaler overflows above 256 MHz unchecked
@@ -6832,12 +6832,29 @@ Unit: `StackDepthTest` (sizes, margins >= 31 + 5 from 512 up, refusals,
 `Const.STACK_SIZE`/`STACK_LIMIT`). CI: `SpOvWrap` at 512 and DeepAll at 2048
 in the deep-stack DoAll-matrix entry.
 
+**On hardware, A-E115FB (Cyclone IV E, `ae115fbDdr2`, single core), 2026-12-06.**
+A control build at the same HEAD and a `stack=512` build, one seed each:
+
+| | control (256) | `stack=512` |
+|---|---|---|
+| stack RAM | 256x32, 1 M9K | 512x32, **2 M9Ks** |
+| M9Ks total | 214 / 432 | 215 / 432 |
+| logic elements | 28,833 | 28,894 (+61) |
+| JOP clock (`pll1|clk[0]`) setup slack, slow 100C | +0.684 ns | +1.108 ns |
+| worst hold, any clock | +0.085 ns | +0.116 ns |
+
+No measurable timing cost: the 512 build is the better of the two on one
+seed, i.e. within placement noise. `hw_verify ae115fbDdr2 stack=512` DoAll
+**3/3, 68/68 each, timing MET**. `SpOvWrap` on the board: `BigFrameOverflow
+Uncaught exception: StackOverflowError`, `JVM exit!` -- right; hw_verify scores
+it FAIL only because `--expect-text` rejects any uncaught exception.
+
 **Still open:** (1) the DEFAULT 256-word stack keeps its 16-word margin, so
 the hole is there on every preset that does not ask for `stack=`: a 40-word
 margin closes it at 152 usable words (from 176), or the default moves to 512;
-(2) widen `rootSel` for multi-core; (3) no board has been built with
-`stack=`: block RAM per core is free on Xilinx (RAMB18 at 512, RAMB36 at 1024)
-and ECP5 at 512, one extra M9K at 512 on Cyclone IV; timing unmeasured.
+(2) widen `rootSel` for multi-core; (3) only the A-E115FB has been built with
+`stack=` (above): Xilinx and ECP5 untried (their block RAM holds 512x32 in
+the one block a 256-word stack already uses).
 
 <a id="item-69"></a>
 
