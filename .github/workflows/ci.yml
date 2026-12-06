@@ -760,7 +760,7 @@ jobs:
         env:
           TARGET_JDK_HOME: ${{ steps.jdk8.outputs.path }}
         run: |
-          make -C java JOP_PRESET=wukongDdr3 runtime
+          make -C java JOP_PRESET=wukongDdr3 tools runtime
           make -C java/apps/JvmTests APP_NAME=SpOvAll JOP_PRESET=wukongDdr3
           ls -l build/wukongDdr3/java/apps/JvmTests/SpOvAll.jop
 
@@ -786,10 +786,10 @@ jobs:
         env:
           TARGET_JDK_HOME: ${{ steps.jdk8.outputs.path }}
         run: |
-          make -C java JOP_PRESET=ep4cgx150Serial runtime
+          make -C java JOP_PRESET=ep4cgx150Serial tools runtime
           make -C java/apps/JvmTests APP_NAME=SpOvWrap JOP_PRESET=ep4cgx150Serial
           make -C java/apps/SmpGcTest JOP_PRESET=ep4cgx150Serial
-          make -C java JOP_PRESET="ep4cgx150Serial stack=2048" runtime
+          make -C java JOP_PRESET="ep4cgx150Serial stack=2048" tools runtime
           make -C java/apps/JvmTests APP_NAME=DeepAll JOP_PRESET="ep4cgx150Serial stack=2048"
           ls -l build/ep4cgx150Serial/java/apps/JvmTests/SpOvWrap.jop \
                 build/ep4cgx150Serial/java/apps/SmpGcTest/SmpGcTest.jop \
