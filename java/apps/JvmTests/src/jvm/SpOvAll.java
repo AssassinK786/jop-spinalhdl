@@ -9,6 +9,7 @@ package jvm;
 public class SpOvAll {
 	public static void main(String[] args) {
 		TestCase tc[] = {
+				new StackArFault(),
 				new StackOverflowTwice(),
 		};
 		System.out.println("SpOvAll: " + tc.length + " tests");

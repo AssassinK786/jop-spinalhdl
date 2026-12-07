@@ -253,11 +253,18 @@ class StackCacheArAccessTest extends AnyFunSuite {
   private class Monitor(dut: ArTb) {
     val cmds = ArrayBuffer[(Boolean, Long)]()
     var spOvCycles = 0
+    var cyc = 0L                              // rising edges seen
+    val spOvRises = ArrayBuffer[Long]()       // the edge at which spOv was first seen high
+    private var spOvWas = false
     fork {
       while (true) {
         dut.clockDomain.waitRisingEdge()
+        cyc += 1
         if (dut.io.cmdFire.toBoolean) cmds += ((dut.io.cmdWrite.toBoolean, dut.io.cmdAddr.toLong))
-        if (dut.io.spOv.toBoolean) spOvCycles += 1
+        val ov = dut.io.spOv.toBoolean
+        if (ov) spOvCycles += 1
+        if (ov && !spOvWas) spOvRises += cyc
+        spOvWas = ov
       }
     }
   }
@@ -350,6 +357,35 @@ class StackCacheArAccessTest extends AnyFunSuite {
         "DMA reached past the region: " + stray.map { case (w, a) => f"${if (w) "WR" else "RD"}@0x$a%X" }.mkString(" "))
 
       assert(failures.isEmpty, failures.mkString("\n  ", "\n  ", ""))
+    }
+  }
+
+  /**
+   * A WRITE FAULTS AS EARLY AS A READ -- item 195. `Sys` turns the spOv edge
+   * into an exception taken at the next bytecode fetch, and `stmi` ends its
+   * bytecode (`nxt`). The write's fault was raised from the write itself, a
+   * cycle after decode, so it arrived after that fetch: the exception was
+   * taken one bytecode late, its pc past the write, and a `try` ending at the
+   * write never caught it (`jvm.StackArFault` in SpOvAll: noim, then a wrong
+   * frame). Asserted as the cycle spOv rises after each instruction's decode,
+   * the read's and the write's, which must be the same.
+   */
+  test("an AR write past the region faults in the same cycle after decode as a read") {
+    compiled.doSim("ar-edge-timing") { dut =>
+      val mon = start(dut)
+      def riseAfter(op: => Unit): Long = {
+        val n = mon.spOvRises.size
+        val decode = mon.cyc                 // the edge that ends this decode cycle is cyc + 1
+        op
+        drain(dut); drain(dut)
+        assert(mon.spOvRises.size > n, "no spOv edge")
+        mon.spOvRises(n) - decode
+      }
+      setAr(dut, StackEnd); loadA(dut, 0xDEAD0000L)
+      val rd = riseAfter(ldmi(dut))
+      setAr(dut, StackEnd); loadA(dut, 0x5A5A5A5AL)
+      val wr = riseAfter(stmi(dut))
+      assert(wr == rd, s"spOv rose $rd edges after an ldmi's decode but $wr after an stmi's")
     }
   }
 

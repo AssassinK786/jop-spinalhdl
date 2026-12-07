@@ -769,7 +769,7 @@ jobs:
         run: |
           sbt -J-Xmx4g --no-colors "Test/runMain jop.system.JopJvmTestsStackCacheBramSim JvmTests SpOvAll 60000000 wukongDdr3" 2>&1 \
             | sed -r 's/\x1B\[[0-9;]*[mK]//g' | tee spov.log
-          if ! grep -q 'PASS: 1 ok of 1 tests' spov.log; then
+          if ! grep -q 'PASS: 2 ok of 2 tests' spov.log; then
             echo "::error::SpOvAll: a hardware stack overflow was not caught, or a later one was not raised"
             grep -E 'SpOvAll|StackOverflow|Uncaught|FAIL|not caught|not faulted' spov.log || tail -40 spov.log
             exit 1

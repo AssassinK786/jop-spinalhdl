@@ -1250,10 +1250,18 @@ case class StackStage(
     // Nothing dirty, no transfer in flight, and no AR write still parked.
     io.gcFlushDone := !anyDirty && rotState === RotState.IDLE && !arBusy
 
-    // THE EDGE, raised in the cycle the access executes. One cycle wide, so
-    // `Sys` sees a rising edge each time.
+    // THE EDGE. One cycle wide, so `Sys` sees a rising edge each time, and
+    // raised from the access's DECODE cycle for a write as for a read (item
+    // 195). It was raised from the write itself (`pipeWrEn`), a cycle after
+    // decode, so it reached `Sys` after the `nxt` of `stmi` had fetched the
+    // NEXT bytecode: the exception was taken there, its pc pointed past the
+    // faulting write, and a `try` ending at the write (`wrIntMem` its last
+    // statement, the `goto` after it outside the range) never matched -- the
+    // unwind ran on through the callers and resumed in a wrong frame. The
+    // write's address is known at decode: AR is a register, VP too.
+    val wrOutsideAtDecode = io.wrEna && io.selWra.asUInt < 6 && outsideRegion(wraddr)
     arFault.get := RegNext((rdLocalOrAr && rdOutside && !rotBusy) ||
-                           (pipeWrLocalOrArNow && pipeWrOutside)) init(False)
+                           (wrOutsideAtDecode && !rotBusy)) init(False)
 
     when(arState === ArState.RD_WAIT && io.dmaDone.get) { aroundReads.get := aroundReads.get + 1 }
     when(arState === ArState.WR_WAIT && io.dmaDone.get) { aroundWrites.get := aroundWrites.get + 1 }

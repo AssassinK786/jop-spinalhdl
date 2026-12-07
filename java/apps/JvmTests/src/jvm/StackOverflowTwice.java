@@ -12,9 +12,8 @@
   must return normally -- the suite printing its last line proves the frames
   below this one survived the recovery too.
 
-  The spill-region fault (`arFault`, an AR access past the region) is NOT
-  tested here: alone, with no overflow before it, it raises spOv but the
-  program then hangs instead of throwing -- status item 195.
+  The spill-region fault (`arFault`, an AR access past the region) is
+  StackArFault's, which runs before this in SpOvAll (status item 195).
 
   Stack-cache cores only (SpOvAll on JopJvmTestsStackCacheBramSim). Without the
   cache there are 192 stack words and no room to recover: an overflow there is

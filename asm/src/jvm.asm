@@ -2180,15 +2180,30 @@ jopsys_wrmem:
 			wait				// execute 1+nws
 			nop	nxt
 
+//	THE THREE NOPS BEFORE nxt -- status item 195. On a stack-cache core an AR
+//	address past this core's spill region faults (StackStage arFault -> spOv
+//	-> Sys EXC_SPOV). The fault reaches bcfetch 3 cycles after ldmi/stmi is
+//	FETCHED (decode, arFault's register, Sys's excPend register), and `nxt`
+//	dispatches the next bytecode when IT is fetched. With `ldmi nxt` the next
+//	bytecode had already been dispatched -- and possibly executed -- when the
+//	exception came, so the exception was taken one bytecode late, its pc past
+//	this one: a `try` ending at Native.wrIntMem never caught it, and the unwind
+//	resumed in a wrong frame. 3 cycles per rdIntMem/wrIntMem, on every design.
 jopsys_rdint:
 			star			// address in ar
 			nop				// due to pipelining
-			ldmi nxt		// read value (ar indirect)
+			ldmi			// read value (ar indirect)
+			nop				// item 195: see above
+			nop
+			nop nxt
 
 jopsys_wrint:
 			star			// address in ar
 			nop				// due to pipelining
-			stmi nxt		// write value (ar indirect)
+			stmi			// write value (ar indirect)
+			nop				// item 195: see jopsys_rdint
+			nop
+			nop nxt
 
 jopsys_getsp:
 			ldsp		// one increment but still one to low ('real' sp is sp+2 because of registers)

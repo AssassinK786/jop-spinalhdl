@@ -401,10 +401,26 @@ object JopJvmTestsStackCacheBramSim extends App {
       // still bounds a hang.
       var cycle = 0
       var done = false
+      val traceAfter = sys.env.getOrElse("JOP_TRACE_AFTER", "")
+      var traceLeft = sys.env.get("JOP_TRACE_CYCLES").map(_.toInt).getOrElse(4000)
+      var traceOn = false
       while (cycle < maxCycles && !done) {
         dut.clockDomain.waitSampling()
 
         // (mismatch detection removed — debug signals not present in committed StackStage)
+
+        // JOP_TRACE_AFTER=<text> [JOP_TRACE_CYCLES=n]: once <text> is on the
+        // UART, print pc/jpc/sp/vp/A/B/exc every cycle for n cycles (item 195).
+        if (traceAfter.nonEmpty && traceLeft > 0) {
+          if (!traceOn && (uartOutput.toString + lineBuffer.toString).contains(traceAfter)) traceOn = true
+          if (traceOn) {
+            traceLeft -= 1
+            val t = f"  T[$cycle%8d] pc=${dut.io.pc.toInt}%4d jpc=${dut.io.jpc.toInt}%5d sp=${dut.io.scSp.toInt}%5d vp=${dut.io.scVp.toInt}%5d " +
+              f"A=${dut.io.aout.toBigInt}%08x B=${dut.io.bout.toBigInt}%08x rot=${dut.io.scRotState.toInt} exc=${if (dut.io.excFired.toBoolean) 1 else 0}" +
+              (if (dut.io.scPipeWrEn.toBoolean) f" WR[${dut.io.scPipeWrAddr.toInt}]=${dut.io.scPipeWrData.toBigInt}%08x" else "")
+            println(t); logLine(t)
+          }
+        }
 
         if (dut.io.uartTxValid.toBoolean) {
           val char = dut.io.uartTxData.toInt
