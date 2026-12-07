@@ -6784,8 +6784,15 @@ own-stack scans, `f_athrow`, `JVMHelp.trace`). DoAll on the uncached default:
 **Regressions:** DoAll 68/68, cached DeepAll 4/4, `JopIhluGcBramSim` (2
 cores, STACKROOT) PASS, `SpOvWrap` PASS, unit tests 12 + 764, formal 150/150.
 
-**Not covered:** hardware (the stack cache runs on the Wukong DDR3 single core
-and SDR boards; not built for this).
+**Hardware (2026-12-07):** Wukong `wukongDdr3` (stack cache on, 512-word
+default, this fix; Vivado timing MET, WNS +0.013 ns):
+
+| App | runs | result |
+|---|---|---|
+| `SpOvAll` | 3 | 3/3 -- `StackArFault ok`, `StackOverflowTwice ok` each run |
+| `DeepAll` | 3 | 3/3 (4 ok) |
+| `DoAll` | 3 | 3/3 (68 ok) |
+| `SpOvWrap` | 1 | `Uncaught exception: StackOverflowError`, `JVM exit!` (correct; hw_verify scores any uncaught exception as a crash) |
 
 **Guard:** `StackArFault` in `SpOvAll` (CI's deep-stack entry, now `PASS: 2 ok
 of 2 tests`) and the timing test in `StackCacheArAccessTest`.
