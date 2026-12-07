@@ -331,7 +331,7 @@ Marked closed in the heading or here, sorted by ID.
 - **[190](#item-190)** — ~~the hardware float/double units flush subnormals to zero; Java requires gradual underflow~~ — CLOSED 2026-12-06: gradual underflow in both units; a signed shift count that made large cancellations wrong ((1 + 2^-23) - 1 was 512.0) fixed with it; software `fcmp` returns -1/0/1; subnormal differentials and DoAll red then green; Wukong `wukongSdrAllCu` DoAll 3/3 68/68, +279 / +858 LUTs
 - **[193](#item-193)** — ~~a stack-cache freeze let the branch target, the local address and the immediate move under the held instruction~~ — CLOSED 2026-12-04: fixed in `1504d2b3`; Wukong SDR 2-core A/B 0/20 control vs 20/20 fix (p = 7.3e-12)
 - **[194](#item-194)** — ~~`System.arraycopy` treats a `long[]`/`double[]` element as one word~~ — CLOSED 2026-12-06: offsets, length and chunks now count words for types 7 and 11 when both handles say so; `SystemCopy` (in DoAll) red on all eight long/double cases, then green; `JopJvmTestsBramSim` 68/68
-- **[197](#item-197)** — ~~without a stack cache, one large frame near the limit wraps SP into the microcode scratch: no StackOverflowError, a hang~~ — CLOSED 2026-12-06: the stack RAM is 512 words by default with a 64-word overflow margin (384 usable, was 176); `stack=<words>` sets another size; the cross-core GC root index widened to 16 bits (an 8-bit one lost core 1's deep roots: SmpGcTest STACKROOT LOST, red then green); `SpOvWrap` red then green; A-E115FB `stack=512` DoAll 3/3, +1 M9K, no timing cost; `stack=256` keeps the original 16-word margin and its hole
+- **[197](#item-197)** — ~~without a stack cache, one large frame near the limit wraps SP into the microcode scratch: no StackOverflowError, a hang~~ — CLOSED 2026-12-06: the stack RAM is 512 words by default with a 64-word overflow margin (384 usable, was 176); `stack=<words>` sets another size; the cross-core GC root index widened to 16 bits (an 8-bit one lost core 1's deep roots: SmpGcTest STACKROOT LOST, red then green); `SpOvWrap` red then green; A-E115FB, Wukong 4-core and Colorlight i5 on hardware at 512 (DoAll 3/3 each, SmpGcTest 2/2 on the SMP boards); `stack=256` keeps the original 16-word margin and its hole
 
 ### Records
 
@@ -6906,10 +6906,22 @@ cache's command FIFO. A seed is still needed for this preset; a fix for that
 path is its own question. Evidence: `build/item197-hw/` (seed projects,
 `seed1-output_files`).
 
+**Colorlight i5 (ECP5, `colorlightDbI5Sdram`, open-source flow), 2026-12-07.**
+A 256 control from the same HEAD (`stack=256`) and the 512 default, nextpnr
+seeds 1-8 each (ECP5 Fmax swings with the seed, item 175), target 40 MHz:
+
+| | 256 words | 512 words |
+|---|---|---|
+| Fmax over seeds 1-8 | 47.20-54.42 MHz, mean 51.15 | 50.36-53.96 MHz, mean 52.07 |
+| DP16KD | 19 / 56 | 19 / 56 -- 512x32 fits the one block 256x32 used |
+| LUTs (TRELLIS_COMB) | 13,165 | 13,314 (+149) |
+
+No cost. On the board (seed 1, 50.58 MHz): DoAll **3/3, 68/68**; `SpOvWrap`
+`Uncaught exception: StackOverflowError`, `JVM exit!`.
+
 **Not covered:** other presets' hardware builds (EP4CGX150 cannot be loaded:
-no blaster), ECP5 boards. Xilinx and ECP5 hold 512 words in
-the block a 256-word stack already used; Cyclone IV takes one more M9K per
-core.
+no blaster), the i9+. Xilinx holds 512 words in the block a 256-word stack
+already used (Wukong above); Cyclone IV takes one more M9K per core.
 
 **Guard:** `StackDepthTest`; in CI's deep-stack entry `SpOvWrap` (default),
 `JopIhluGcBramSim` (STACKROOT, default) and DeepAll at `stack=2048`; every
